@@ -96,7 +96,7 @@
     "@arethetypeswrong/cli": "^0.18.5",
     "@eslint/js": "^10.0.1",
     "@github/copilot-sdk": "1.0.34",
-    "@opencode/sdk": "2.3.0",
+    "@opencode/sdk": "2.5.1",
     "@stryker-mutator/core": "^10.0.0",
     "@types/node": "^22.19.0",
     "@types/ws": "^8.18.1",
