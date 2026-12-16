@@ -440,6 +440,31 @@ test('control: a body that names no boundary operation flows whatever receives i
   }
 });
 
+test('regression: a name bound to another program, or a descriptor an exec or a redirect moved, keeps nothing as data', () => {
+  for (const command of [
+    ['hash -p /usr/bin/python3 cat', "cat <<'EOF' > notes.md", PYTHON_PUSH, 'EOF'].join('\n'),
+    ['enable -f ./x.so cat', "cat <<'EOF' > notes.md", PYTHON_PUSH, 'EOF'].join('\n'),
+    ['exec > >(bash)', "cat <<'EOF'", 'git push origin main', 'EOF'].join('\n'),
+    ['exec &> >(bash)', "cat <<'EOF'", 'git push origin main', 'EOF'].join('\n'),
+    ["cat <<'EOF' 2>&1 >&2 | bash", 'git push origin main', 'EOF'].join('\n'),
+    ["cat <<'EOF' 2>&1 >/dev/stderr | bash", 'git push origin main', 'EOF'].join('\n'),
+    ['exec 2> >(bash)', "cat <<'EOF' >&2", 'git push origin main', 'EOF'].join('\n'),
+  ]) {
+    escalatesAsPush(command);
+  }
+});
+
+test("control: standard error and the printed output stay data while they are still the caller's", () => {
+  for (const command of [
+    ["cat <<'EOF' >&2", 'remember to git push origin main later', 'EOF'].join('\n'),
+    ["cat <<'EOF' >/dev/stderr", 'remember to git push origin main later', 'EOF'].join('\n'),
+    ['exec 2>/dev/null', "cat <<'EOF'", 'remember to git push origin main later', 'EOF'].join('\n'),
+    ['hash -r', "cat <<'EOF' > notes.md", 'remember to git push origin main later', 'EOF'].join('\n'),
+  ]) {
+    assert.equal(refusalFor(command), null, command);
+  }
+});
+
 test('deliberate: a script the line writes to a file and then runs is not read; what a file holds is not a command', () => {
   assert.equal(refusalFor(["cat > ./x.py <<'EOF'", PYTHON_PUSH, 'EOF', 'python3 ./x.py'].join('\n')), null);
 });

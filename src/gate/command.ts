@@ -1309,14 +1309,52 @@ function programWords(command: LineCommand): string[] {
   return command.words.slice(k).map((word) => word.value);
 }
 
-/** Whether the text defines a function by this name, or defines an alias at all. */
+/**
+ * Whether the text defines a function by this name, or binds names another way at all: an alias, a `hash -p`, which
+ * binds a name to any file (`hash -p /usr/bin/python3 cat`), or an `enable`, which loads or removes a builtin.
+ */
 function redefines(text: string, name: string): boolean {
   const word = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return (
     new RegExp(`(?:^|[\\s;&|(){}])(?:function\\s+)?${word}\\s*\\(\\s*\\)`, 'i').test(text) ||
     new RegExp(`(?:^|[\\s;&|(){}])function\\s+${word}(?=[\\s({]|$)`, 'i').test(text) ||
-    /(?:^|[\s;&|(){}])alias(?=\s|$)/.test(text)
+    /(?:^|[\s;&|(){}])(?:alias|enable)(?=\s|$)/.test(text) ||
+    /(?:^|[\s;&|(){}])hash\s+[^\n;&|]*-[A-Za-z]*p/.test(text)
   );
+}
+
+/**
+ * The file descriptors an `exec` on the line moves for the rest of it, read from its redirects: `exec > >(bash)` moves
+ * standard output, `exec 2> >(bash)` standard error, `exec &> log` both. Read anywhere in the text, so an `exec` in any
+ * part of the line counts.
+ */
+function descriptorsExecMoves(text: string): ReadonlySet<string> {
+  const moved = new Set<string>();
+  for (const match of text.matchAll(/(?:^|[\s;&|(){}])exec\b((?:[^\n;&|]|&(?=>)|(?<=[<>])&)*)/g)) {
+    for (const redirect of (match[1] ?? '').matchAll(/&>>?|(\d*)(>>?|>\||>&|<>|<&|<)/g)) {
+      if (redirect[0].startsWith('&')) {
+        moved.add('1');
+        moved.add('2');
+      } else {
+        moved.add(
+          redirect[1] !== undefined && redirect[1] !== ''
+            ? redirect[1]
+            : redirect[2]?.startsWith('<')
+              ? '0'
+              : '1',
+        );
+      }
+    }
+  }
+  return moved;
+}
+
+/**
+ * Whether the command's standard error is still the caller's: no redirect of its own moves descriptor 2 (`2>&1`,
+ * `2> f`, `&> f`), and no `exec` on the line has. Only then is writing to standard error printing.
+ */
+function standardErrorIsTheCallers(command: LineCommand, execMoves: ReadonlySet<string>): boolean {
+  return !execMoves.has('2') && !command.redirects.some((redirect) => /^(?:2|&)/.test(redirect.operator));
 }
 
 /** Redirects of standard output. */
@@ -1331,17 +1369,20 @@ function isInertFile(target: LineToken): boolean {
 }
 
 /**
- * Whether a data receiver's output is proven to end as data: in a plain file (`isInertFile`), on standard error,
- * printed, or handed to another `cat` or `tee` whose own output is followed the same way. A pipe into anything
- * else, a process substitution, a file descriptor or a target that expands is no proof.
+ * Whether a data receiver's output is proven to end as data: in a plain file (`isInertFile`), on standard error
+ * while it is still the caller's (`standardErrorIsTheCallers`), printed while no `exec` on the line has moved standard
+ * output, or handed to another `cat` or `tee` whose own output is followed the same way. A pipe into anything else, a
+ * process substitution, a file descriptor or a target that expands is no proof.
  */
 function outputIsData(text: string, tokens: readonly LineToken[], command: LineCommand): boolean {
+  const execMoves = descriptorsExecMoves(text);
   const outputs = command.redirects.filter((redirect) => STDOUT_REDIRECT.test(redirect.operator));
   const output = outputs[outputs.length - 1];
   if (output !== undefined) {
     if (/^1?>&$/.test(output.operator) && /^(?:\d+|-)$/.test(output.target.value)) {
-      return output.target.value === '2';
+      return output.target.value === '2' && standardErrorIsTheCallers(command, execMoves);
     }
+    if (output.target.value === '/dev/stderr' && !standardErrorIsTheCallers(command, execMoves)) return false;
     return isInertFile(output.target);
   }
   const after = command.after?.text;
@@ -1353,7 +1394,7 @@ function outputIsData(text: string, tokens: readonly LineToken[], command: LineC
     after === '&&' ||
     after === '||'
   ) {
-    return true;
+    return !execMoves.has('1');
   }
   if (after !== '|' && after !== '|&') return false;
   const next = commandAround(tokens, command.afterIndex + 1);

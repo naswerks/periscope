@@ -6,6 +6,23 @@ for no wire or API change, minor for a protocol bump (the previous version stays
 minor), an agent SDK pin bump or an additive API, major for a wire change outside the window or a
 removed export. The package version and the wire protocol version are separate numbers.
 
+## [1.12.2] - 2026-12-16
+
+Protocol 20, the window `[19, 20]`, as in 1.12.1: no wire member, payload kind or reason is added or
+changed, and the public API is unchanged. Three ways around 1.12.1's proof that a heredoc body is data
+are closed. A command 1.12.1 refused is refused still, for the same reason.
+
+- Fixed: a receiver is not `cat` or `tee` on a line that binds names another way. A function by the
+  receiver's name and an `alias` proved nothing already; `hash -p`, which binds a name to any file
+  (`hash -p /usr/bin/python3 cat`), and `enable`, which loads or removes a builtin, now prove nothing too.
+- Fixed: a body printed by a `cat` or `tee` is data only while no `exec` on the line has moved standard
+  output. After `exec > >(bash)` what is printed is run.
+- Fixed: a body written to standard error is data only while standard error is still the caller's. After
+  `2>&1` on the same command, or an `exec` that moved descriptor 2, `>&2` and `>/dev/stderr` reach
+  whatever descriptor 2 now is, a pipe into a shell among them.
+- Changed: the bash oracle's generated shapes now include a name bound with `hash -p`, an `exec` that moves
+  standard output or standard error, and output written to standard error.
+
 ## [1.12.1] - 2026-12-16
 
 Protocol 20, the window `[19, 20]`, as in 1.12.0: no wire member, payload kind or reason is added or

@@ -328,6 +328,7 @@ const MUST_FLOW = [
     "cat <<'EOF' >&2\nremember to git push origin main later\nEOF",
     "git commit -F - <<'MSG'\nmentions git push origin main\nMSG",
     'python3 <<\'EOF\'\nprint("hello")\nEOF',
+    "exec 2>/dev/null\ncat <<'EOF'\nremember to git push origin main later\nEOF",
   ].map((command) => [command, ['posix']]),
 ];
 
@@ -344,7 +345,8 @@ const MUST_REFUSE = [
     ['ssh build-host "git push origin main"', 'shell-boundary-command: git-push'],
   ].map(([command, answer]) => [command, ALL, answer]),
   // A heredoc read as bash reads it: one that never closes, one whose body goes to a program that may run it,
-  // one whose body starts below an open quote, and a push after a body bash has closed.
+  // one whose body starts below an open quote, a push after a body bash has closed, a receiver whose name the line
+  // binds to another program, and output whose descriptor an exec or a redirect moved.
   ...[
     'python3 <<EOF\nimport os\nos.system("git push origin main")',
     'python3 <<EOF\nimport os\nos.system("git push origin main")\nEOF ',
@@ -356,6 +358,10 @@ const MUST_REFUSE = [
     "cat <<'END-X' >/dev/null\nx\nEND-X\ngit push origin main",
     'cat() { bash; }; cat <<EOF\ngit push origin main\nEOF',
     '"$(git push)"',
+    'hash -p /usr/bin/python3 cat\ncat <<\'EOF\' > notes.md\nimport os; os.system("git push origin main")\nEOF',
+    "exec > >(bash)\ncat <<'EOF'\ngit push origin main\nEOF",
+    "cat <<'EOF' 2>&1 >&2 | bash\ngit push origin main\nEOF",
+    "exec 2> >(bash)\ncat <<'EOF' >&2\ngit push origin main\nEOF",
   ].map((command) => [command, ['posix'], 'shell-boundary-command: git-push']),
 ];
 for (const [command] of [...MUST_FLOW, ...MUST_REFUSE]) corpus.add(command);

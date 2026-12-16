@@ -51,10 +51,21 @@ const operatorArb = fc.constantFrom(
   ['<<"E"OF', 'EOF'],
 );
 
-/** What may stand before the receiver on the operator's line. */
-const prefixArb = fc.constantFrom('', 'true; ', 'echo "', "x='", 'cat() { bash; }; ', 'bash -s \\; ', 'X=1 ');
+/** What may stand before the receiver on the operator's line, a name binding and a moved descriptor among them. */
+const prefixArb = fc.constantFrom(
+  '',
+  'true; ',
+  'echo "',
+  "x='",
+  'cat() { bash; }; ',
+  'bash -s \\; ',
+  'X=1 ',
+  'hash -p /usr/bin/bash cat; ',
+  'exec > >(bash); ',
+  'exec 2> >(bash); ',
+);
 
-/** Where the receiver's output goes. */
+/** Where the receiver's output goes, standard error and its descriptor included. */
 const destinationArb = fc.constantFrom(
   '',
   '>/dev/null',
@@ -63,6 +74,10 @@ const destinationArb = fc.constantFrom(
   '| tee /dev/null | bash',
   '> >(bash)',
   '>/dev/null; echo "',
+  '>&2',
+  '>/dev/stderr',
+  '2>&1 >&2 | bash',
+  '2>&1 >/dev/stderr | bash',
 );
 
 /** A body or trailing line. */
