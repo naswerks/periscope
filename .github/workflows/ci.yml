@@ -315,23 +315,51 @@ jobs:
 
   # ---------------------------------------------------------------------------------------------
   # Mutation testing. Runs on the schedule and on a manual dispatch only: it is minutes of compute
-  # per file under mutation and its output is a score, not a pass. `thresholds.break` is null, so
-  # the job reports and never fails the run on the number; the report is the artifact.
+  # per mutant and its output is a score, not a pass. `thresholds.break` is null, so the jobs report
+  # and never fail the run on the number; each shard's report is an artifact.
   #
-  # Stryker's incremental file holds the previous run's results, so a run retests only the mutants
-  # whose code or tests changed. It travels in the report artifact, kept 90 days, rather than in a
-  # cache, which is dropped after seven days unread and is scoped to one branch: the newest report
-  # uploaded from main supplies it. Stryker writes a partial file when it is interrupted, and the
-  # step's limit sits under the job's, so a run stopped at its limit still uploads its progress.
+  # The set is cut into shards, one runner each, so every shard finishes inside its limit: one job
+  # over every file never did. `scripts/mutation-shards.mjs` computes them from the tree, cutting a
+  # long file only at a top-level gap, so each mutant is in exactly one shard.
+  #
+  # Stryker's incremental file holds a shard's previous results, so a run retests only the mutants
+  # whose code or tests changed. It travels in the shard's report artifact, kept 90 days, rather than
+  # in a cache, which is dropped after seven days unread and is scoped to one branch: the newest
+  # report of that shard uploaded from main supplies it.
   # ---------------------------------------------------------------------------------------------
+  mutation-plan:
+    name: mutation plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: the shards
+        id: plan
+        run: |
+          node scripts/mutation-shards.mjs --list
+          node scripts/mutation-shards.mjs >> "${GITHUB_OUTPUT}"
+
   mutation:
-    name: mutation
+    name: mutation (${{ matrix.shard.name }})
+    needs: mutation-plan
     runs-on: ubuntu-latest
     timeout-minutes: 330
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.mutation-plan.outputs.shards) }}
 
     steps:
       - uses: actions/checkout@v7
@@ -344,14 +372,15 @@ jobs:
       - name: install
         run: npm ci
 
-      - name: restore the incremental file
+      - name: restore the shard's incremental file
         env:
           GH_TOKEN: ${{ github.token }}
+          ARTIFACT: mutation-report-${{ matrix.shard.name }}
         run: |
-          run_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=mutation-report&per_page=100" \
+          run_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${ARTIFACT}&per_page=100" \
             --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | sort_by(.created_at) | last | .workflow_run.id // empty')
-          if [ -z "${run_id}" ]; then echo "no report from main to restore: a cold run"; exit 0; fi
-          if ! gh run download "${run_id}" --name mutation-report --dir reports; then
+          if [ -z "${run_id}" ]; then echo "no report of this shard from main to restore: a cold run"; exit 0; fi
+          if ! gh run download "${run_id}" --name "${ARTIFACT}" --dir reports; then
             echo "the report of run ${run_id} could not be downloaded: a cold run"; exit 0
           fi
           if [ -f reports/stryker-incremental.json ]; then
@@ -360,13 +389,13 @@ jobs:
             echo "the report of run ${run_id} holds no incremental file: a cold run"
           fi
 
-      - name: mutation
+      - name: mutation (${{ matrix.shard.mutate }})
         timeout-minutes: 300
-        run: npm run test:mutation
+        run: npx stryker run --mutate "${{ matrix.shard.mutate }}"
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: mutation-report
+          name: mutation-report-${{ matrix.shard.name }}
           path: reports/
           if-no-files-found: warn
