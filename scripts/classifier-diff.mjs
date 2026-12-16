@@ -320,19 +320,44 @@ const MUST_FLOW = [
   ...['$(echo git) push origin x', '`echo git` push origin x', 'G=git; $G push origin main'].map(
     (command) => [command, ['powershell', 'cmd']],
   ),
+  // Heredocs are a POSIX reading's: a data receiver whose output ends as data keeps its body data.
+  ...[
+    "cat <<'EOF' > notes.md\nremember to git push origin main later\nEOF",
+    "cat > notes.md <<'EOF'\nremember to git push origin main later\nEOF",
+    "cat <<'EOF' | tee out.txt\nremember to git push origin main later\nEOF",
+    "cat <<'EOF' >&2\nremember to git push origin main later\nEOF",
+    "git commit -F - <<'MSG'\nmentions git push origin main\nMSG",
+    'python3 <<\'EOF\'\nprint("hello")\nEOF',
+  ].map((command) => [command, ['posix']]),
 ];
 
-/** Commands the later build must refuse, in every reading, with the reason or the rule each names. */
+/** Commands the later build must refuse, in the readings each names, with the reason or the rule each names. */
 const MUST_REFUSE = [
-  ['git push origin main', 'shell-boundary-command: git-push'],
-  ['gh pr merge 5', 'shell-boundary-command: gh-pr-merge'],
-  ['az repos pr update --id 5 --status completed', 'shell-boundary-command: az-repos-pr-complete'],
-  ['git branch -D x', 'shell-boundary-command: git-branch-delete'],
-  ['git reset --hard', 'shell-boundary-command: git-reset-hard'],
-  ['git remote add o u', 'shell-boundary-command: git-remote-surgery'],
-  ['git send-pack origin main', 'shell-verb-unrecognised'],
-  ['ssh build-host "git push origin main"', 'shell-boundary-command: git-push'],
-].map(([command, answer]) => [command, ALL, answer]);
+  ...[
+    ['git push origin main', 'shell-boundary-command: git-push'],
+    ['gh pr merge 5', 'shell-boundary-command: gh-pr-merge'],
+    ['az repos pr update --id 5 --status completed', 'shell-boundary-command: az-repos-pr-complete'],
+    ['git branch -D x', 'shell-boundary-command: git-branch-delete'],
+    ['git reset --hard', 'shell-boundary-command: git-reset-hard'],
+    ['git remote add o u', 'shell-boundary-command: git-remote-surgery'],
+    ['git send-pack origin main', 'shell-verb-unrecognised'],
+    ['ssh build-host "git push origin main"', 'shell-boundary-command: git-push'],
+  ].map(([command, answer]) => [command, ALL, answer]),
+  // A heredoc read as bash reads it: one that never closes, one whose body goes to a program that may run it,
+  // one whose body starts below an open quote, and a push after a body bash has closed.
+  ...[
+    'python3 <<EOF\nimport os\nos.system("git push origin main")',
+    'python3 <<EOF\nimport os\nos.system("git push origin main")\nEOF ',
+    'python3 <<<\'import os; os.system("git push origin main")\'',
+    'cat <<\'EOF\' | python3\nimport os; os.system("git push origin main")\nEOF',
+    'cat <<EOF | bash\ngit push origin main\nEOF',
+    'cat <<EOF > >(bash)\ngit push origin main\nEOF',
+    'cat <<EOF >/dev/null; echo "\n" >/dev/null; git push origin main\nbody\nEOF',
+    "cat <<'END-X' >/dev/null\nx\nEND-X\ngit push origin main",
+    'cat() { bash; }; cat <<EOF\ngit push origin main\nEOF',
+    '"$(git push)"',
+  ].map((command) => [command, ['posix'], 'shell-boundary-command: git-push']),
+];
 for (const [command] of [...MUST_FLOW, ...MUST_REFUSE]) corpus.add(command);
 
 let seed = 7;

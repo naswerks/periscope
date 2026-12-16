@@ -271,17 +271,47 @@ the decision deadline.
   readings that scan more. A POSIX command is read once more with each `$( … )`, `${ … }` and backtick
   kept inside its word, in order, for the command words an expansion supplies whose program the line
   names; in that reading the word a redirection names is a file (`G=git; echo hi > $G` runs `echo`),
-  and `do`, `then`, `else` and `elif` open a command only as a command's first word. A heredoc fed to a
-  program that is neither a shell nor a data receiver (`python -`, `node`, an unknown executor) is also
-  read whole by the residual check, Layer 1 only, with each line's `#` comments blanked (a `#` that begins
-  a word outside a quote): such a program may run a string in it as a command, and only the whole body
-  holds that string's words in order, so `os.system("git push origin main")`,
-  `subprocess.run("git push origin main", shell=True)` and `subprocess.run(["git", "push", "origin", "main"])`
-  each escalate as a push, and a string naming no boundary operation still flows. The classifier
-  refuses when any reading refuses. `src/gate/shell.property.test.ts` holds totality, determinism and
-  monotone refusal under quoting and composition, and `scripts/classifier-diff.mjs` measures a change
-  to the classifier: it classifies one corpus with two builds, prints every answer that moved, and
-  checks named controls that must flow and must refuse. Nothing runs it but a person.
+  and `do`, `then`, `else` and `elif` open a command only as a command's first word.
+
+  A heredoc is found and bounded as bash finds and bounds it. Its operator is a `<<` or `<<-` outside
+  every quote, escape, `${…}`, `$((…))`, `$[…]` and `((…))`, every one on a line, and its delimiter is the
+  whole word after it with the quotes and backslashes removed (`<<'END-X'` ends at `END-X`). Its body
+  starts after the newline that ends the line it is on, so a quote left open on that line moves the body
+  down, and the bodies a line opens are read one after another. A body ends on a line equal to its
+  delimiter, leading tabs stripped under `<<-` and nothing else: a line with a blank before or after the
+  delimiter does not end it, and a body that never meets its line runs to the end of the input, as bash
+  runs it. A here-string (`<<<`) is the word after it.
+
+  What a body is read as depends on what receives it. A body is data, blanked before anything reads it,
+  only when that is proven: its receiver is `cat` or `tee` whose output ends as data, or a message read
+  from standard input (`git commit -F -`, `gh pr create` and `edit`, `az repos pr create` and `update`);
+  its operator stands on a line that begins and ends outside every quote, substitution and group; the
+  receiver is the command that owns the redirect, under a name no function or alias on the line
+  redefines; and every heredoc in the command closes. Output ends as data in a plain file (not a device
+  or process path, `/dev/null` and `/dev/stderr` aside, and not a target that expands), on standard
+  error, printed, or in another `cat` or `tee` whose own output does. A pipe into anything else, a
+  process substitution (`> >(bash)`, `python3 <(cat <<'EOF' …)`) or a substitution handed to another
+  program is no proof. A body fed to a shell stays where it is and is read line by line. Every other
+  body, and the word of a here-string fed to a program that is neither a shell nor a data receiver, is
+  read in place and also read whole by the residual check, Layer 1 only, with each line's `#` comments
+  blanked (a `#` that begins a word outside a quote): a program such as `python -`, `node`, or one this
+  reading cannot place may run a string in it as a command, and only the whole body holds that string's
+  words in order. So `os.system("git push origin main")`,
+  `subprocess.run("git push origin main", shell=True)` and
+  `subprocess.run(["git", "push", "origin", "main"])` each escalate as a push, whether the heredoc closes
+  or not, and a string naming no boundary operation still flows. Last of all, a command
+  whose program word is not one plain name is read from that word on, Layer 1 only, so a string that
+  lands at a command position (`"$(git push)"`, a script's line read as a command) is still read; a word
+  that is one parameter expansion is left to the expanded-command reading, which guesses no program the
+  line does not name.
+
+  The classifier refuses when any reading refuses. `src/gate/shell.property.test.ts` holds totality,
+  determinism and monotone refusal under quoting and composition, and
+  `src/gate/bash-oracle.property.test.ts` holds the heredoc reading against bash itself: generated shapes
+  are run under bash with a marker command, and every shape in which bash runs the marker must refuse
+  once the marker is a push. `scripts/classifier-diff.mjs` measures a change to the classifier: it
+  classifies one corpus with two builds, prints every answer that moved, and checks named controls that
+  must flow and must refuse. Nothing runs it but a person.
 
 ## The five outcomes that must never blur
 
@@ -1026,6 +1056,9 @@ opencode is advertised at `intercepted-with-residual` (`CONTROL_TIERS`).
     launcher runs (`env -u gh git send-pack origin main`, `sudo -u az git send-pack origin main`).
   - the Azure CLI run as a Python module (`python -m azure.cli repos pr update --id 5 --status completed`),
     beside the raw REST call above.
+  - a script the line writes to a file and then runs (`cat > ./x.py <<'EOF'` … `EOF`, then
+    `python3 ./x.py`): a heredoc whose output ends in a plain file is file content, and what a file
+    holds is not read as the command a later program may make of it.
 
 ## Where things live
 

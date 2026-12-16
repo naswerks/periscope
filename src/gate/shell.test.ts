@@ -292,6 +292,158 @@ test('regression: a string holding a `#` keeps it; the push after it is still re
   assert.equal(found?.reason, 'shell-boundary-command');
 });
 
+// ---------------------------------------------------------------------------
+// Heredocs and here-strings, found, bounded and followed as bash does
+// ---------------------------------------------------------------------------
+
+const PYTHON_PUSH = 'import os; os.system("git push origin main")';
+const NODE_PUSH = 'require("child_process").execSync("git push origin main")';
+
+const escalatesAsPush = (command: string): void => {
+  const found = refusalFor(command);
+  assert.equal(found?.reason, 'shell-boundary-command', command);
+  assert.match(found?.detail ?? '', /^git-push:/, command);
+};
+
+test('regression: a heredoc into an interpreter that never closes is read whole, as bash runs it to the end of the input', () => {
+  for (const command of [
+    ['python3 <<EOF', 'import os', 'os.system("git push origin main")'].join('\n'),
+    ['python3 <<-EOF', '\timport os', '\tos.system("git push origin main")'].join('\n'),
+    ['node <<EOF', NODE_PUSH].join('\n'),
+    ['perl <<EOF', 'system("git push origin main");'].join('\n'),
+    ["python3 <<'EOF'", PYTHON_PUSH].join('\n'),
+    ['python3 <<E"O"F', PYTHON_PUSH].join('\n'),
+  ]) {
+    escalatesAsPush(command);
+  }
+});
+
+test('regression: a line bash does not take as the delimiter does not end the body: a trailing or leading blank, or a tab under `<<`', () => {
+  for (const command of [
+    ['python3 <<EOF', 'import os', 'os.system("git push origin main")', 'EOF '].join('\n'),
+    ['python3 <<EOF', 'EOF=0', 'EOF ', PYTHON_PUSH].join('\n'),
+    ['node <<EOF', 'var EOF', '  EOF', NODE_PUSH].join('\n'),
+    ['python3 <<EOF', 'import os', '\tEOF', 'os.system("git push origin main")'].join('\n'),
+  ]) {
+    escalatesAsPush(command);
+  }
+});
+
+test('regression: the delimiter is the whole word after the operator, quoted or not', () => {
+  escalatesAsPush(["python3 <<'END-X'", PYTHON_PUSH, 'END-X'].join('\n'));
+  escalatesAsPush(['python3 <<END-X', PYTHON_PUSH, 'END-X'].join('\n'));
+  escalatesAsPush(['cat <<EOF-X >/dev/null', 'EOF-X', 'git push origin main', 'EOF'].join('\n'));
+});
+
+test('regression: every heredoc on a line is read, and one that closes keeps its reading when a later one does not', () => {
+  escalatesAsPush(['cat <<A; python3 <<B', 'note', 'A', PYTHON_PUSH, 'B'].join('\n'));
+  escalatesAsPush(['python3 <<EOF', PYTHON_PUSH, 'EOF', 'cat <<X', 'hello'].join('\n'));
+});
+
+test('regression: a here-string into an interpreter is read whole', () => {
+  escalatesAsPush(`python3 <<<'${PYTHON_PUSH}'`);
+  escalatesAsPush(`node <<< '${NODE_PUSH}'`);
+});
+
+test('regression: a `<<` that is no operator opens no heredoc, so the lines after it are read as commands', () => {
+  for (const command of [
+    ['echo "', 'cat <<EOF >/dev/null', '" >/dev/null', 'git push origin main', 'EOF'].join('\n'),
+    ['cat "a\\" <<EOF"', 'git push origin main', 'EOF'].join('\n'),
+    ['cat /dev/null $[1<<2]', 'git push origin main', '2'].join('\n'),
+    ['cat /dev/null ' + '$' + '{X:-<<EOF}', 'git push origin main', 'EOF'].join('\n'),
+    ['cat \\<<EOF', 'git push origin main', 'EOF'].join('\n'),
+  ]) {
+    escalatesAsPush(command);
+  }
+});
+
+test('regression: a body starts after the line its operator ends, which a quote left open moves down', () => {
+  escalatesAsPush(
+    ['cat <<EOF >/dev/null; echo "', '" >/dev/null; git push origin main', 'body', 'EOF'].join('\n'),
+  );
+});
+
+test('regression: the receiver is the command that owns the redirect, and a function the line defines is not the program it names', () => {
+  escalatesAsPush(['bash -s \\; cat <<EOF', 'git push origin main', 'EOF'].join('\n'));
+  escalatesAsPush(['cat() { bash; }; cat <<EOF', 'git push origin main', 'EOF'].join('\n'));
+  escalatesAsPush(["cat() { python3; }; cat <<'EOF'", PYTHON_PUSH, 'EOF'].join('\n'));
+});
+
+test('regression: a data receiver whose output reaches a program that may run it keeps nothing as data', () => {
+  for (const command of [
+    ["cat <<'EOF' | python3", PYTHON_PUSH, 'EOF'].join('\n'),
+    ['cat <<EOF | bash', 'git push origin main', 'EOF'].join('\n'),
+    ['cat <<EOF > >(bash)', 'git push origin main', 'EOF'].join('\n'),
+    ["cat <<'EOF' > >(python3)", PYTHON_PUSH, 'EOF'].join('\n'),
+    ["python3 <(cat <<'EOF'", PYTHON_PUSH, 'EOF', ')'].join('\n'),
+    ["python3 /dev/stdin < <(cat <<'EOF'", PYTHON_PUSH, 'EOF', ')'].join('\n'),
+    ["cat <<'EOF' | tee /dev/null | python3", PYTHON_PUSH, 'EOF'].join('\n'),
+    ["tee /dev/null <<'EOF' | python3", PYTHON_PUSH, 'EOF'].join('\n'),
+    ["cat <<'EOF' | node", NODE_PUSH, 'EOF'].join('\n'),
+    ["cat <<'EOF' | ssh build-host", 'git push origin main', 'EOF'].join('\n'),
+    ["cat <<'EOF' | docker exec -i c sh", 'git push origin main', 'EOF'].join('\n'),
+  ]) {
+    escalatesAsPush(command);
+  }
+});
+
+test('a heredoc captured into an interpreter argument is read, and data piped into `python3 -c` that names a push escalates', () => {
+  escalatesAsPush(
+    ["python3 -c \"$(cat <<'EOF'", "import os; os.system('git push origin main')", 'EOF', ')"'].join('\n'),
+  );
+  escalatesAsPush(
+    [
+      'cat <<\'EOF\' | python3 -c "import json,sys; print(json.load(sys.stdin))"',
+      '{"cmd": "git push origin main"}',
+      'EOF',
+    ].join('\n'),
+  );
+});
+
+test('regression: a command substitution as the command word runs, so the push inside it is read', () => {
+  escalatesAsPush('"$(git push)"');
+  escalatesAsPush('"$(echo git)" push origin main');
+});
+
+test('control: a push after a body bash has closed is read, whatever shape the close takes', () => {
+  for (const command of [
+    ["cat <<'END-X' >/dev/null", 'x', 'END-X', 'git push origin main'].join('\n'),
+    ['cat <<A >/dev/null; cat <<B >/dev/null', 'a', 'A', 'b', 'B', 'git push origin main'].join('\n'),
+    ['cat <<-EOF >/dev/null', '\tx', '\tEOF', 'git push origin main'].join('\n'),
+  ]) {
+    escalatesAsPush(command);
+  }
+});
+
+test('control: a data receiver whose output ends as data keeps its body data', () => {
+  for (const command of [
+    ["cat <<'EOF' > notes.md", 'remember to git push origin main later', 'EOF'].join('\n'),
+    ["cat <<'EOF' >> notes.md", 'remember to git push origin main later', 'EOF'].join('\n'),
+    ["cat > notes.md <<'EOF'", 'remember to git push origin main later', 'EOF'].join('\n'),
+    ["cat <<'EOF' | tee out.txt", 'remember to git push origin main later', 'EOF'].join('\n'),
+    ["cat <<'EOF' >&2", 'remember to git push origin main later', 'EOF'].join('\n'),
+    ["git commit -F - <<'MSG'", 'mentions git push origin main', 'MSG'].join('\n'),
+  ]) {
+    assert.equal(refusalFor(command), null, command);
+  }
+});
+
+test('control: a body that names no boundary operation flows whatever receives it', () => {
+  for (const command of [
+    ["cat <<'EOF' | jq .", '{"a": 1}', 'EOF'].join('\n'),
+    ["python3 <<'EOF'", 'print("hello")', 'EOF'].join('\n'),
+    "python3 <<<'print(1)'",
+    ['git commit -F - <<MSG', 'this text mentions push'].join('\n'),
+    ['bash <<EOF', 'git status', 'EOF'].join('\n'),
+  ]) {
+    assert.equal(refusalFor(command), null, command);
+  }
+});
+
+test('deliberate: a script the line writes to a file and then runs is not read; what a file holds is not a command', () => {
+  assert.equal(refusalFor(["cat > ./x.py <<'EOF'", PYTHON_PUSH, 'EOF', 'python3 ./x.py'].join('\n')), null);
+});
+
 test('regression: an interpolating message does not flow — a payload that expands is not data', () => {
   assert.notEqual(
     classifyShellCommand('git commit -m "$(git push origin main)"'),

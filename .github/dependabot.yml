@@ -1,6 +1,9 @@
-# Monthly dependency updates, one grouped pull request per ecosystem. The agent SDK is excluded on
-# purpose: it is pinned exactly, its type surface is hashed (`npm run check:drift`), and a bump is
-# accepted by hand after reading the diff.
+# Monthly dependency updates, one grouped pull request per ecosystem. Three SDKs are excluded on
+# purpose, and each moves by hand as a release of its own after reading the diff: the agent SDK is
+# pinned exactly and its type surface is hashed (`npm run check:drift`); the Copilot and opencode SDKs
+# are the operator's own installs, held at exactly their pinned versions by
+# `src/pins/copilot-sdk-confinement.test.ts` and `src/pins/opencode-sdk-confinement.test.ts`, so an
+# automated bump of either, a security update that would move one included, can only fail those pins.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -9,6 +12,8 @@ updates:
       interval: monthly
     ignore:
       - dependency-name: '@anthropic-ai/claude-agent-sdk'
+      - dependency-name: '@github/copilot-sdk'
+      - dependency-name: '@opencode/sdk'
     groups:
       npm:
         patterns:

@@ -1,14 +1,15 @@
 name: ci
 
 # The suite, the gates and the pack check on every change; the consumer smoke on every change;
-# mutation testing weekly.
+# property tests with fresh seeds and mutation testing weekly.
 on:
   pull_request:
   push:
     branches:
       - main
   workflow_dispatch:
-  # Weekly, Monday 06:00 UTC: the mutation job's trigger. The suite and gates run alongside it.
+  # Weekly, Monday 06:00 UTC: the trigger of the property and mutation jobs. The suite and gates run
+  # alongside them, so an advisory published against a runtime dependency is seen within a week.
   schedule:
     - cron: '0 6 * * 1'
 
@@ -285,14 +286,14 @@ jobs:
           "
 
   # ---------------------------------------------------------------------------------------------
-  # Mutation testing. Runs on the schedule and on a manual dispatch only: it is minutes of compute
-  # per file under mutation and its output is a score, not a pass. `thresholds.break` is null, so
-  # the job reports and never fails the run on the number; the report is the artifact.
+  # Property tests with fresh seeds. The pull-request suite pins a seed so it is reproducible;
+  # exploration happens here, on the schedule and on a manual dispatch. A counterexample prints its
+  # seed, and `PERISCOPE_FC_SEED=<seed>` reproduces it.
   # ---------------------------------------------------------------------------------------------
-  mutation:
-    name: mutation (weekly)
+  property:
+    name: property (random seeds)
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 15
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
 
     steps:
@@ -306,13 +307,61 @@ jobs:
       - name: install
         run: npm ci
 
-      # The pull-request suite pins a seed so it is reproducible; exploration with fresh seeds is here.
+      - name: build
+        run: npx tsc
+
       - name: property tests with random seeds
+        run: for i in 1 2 3 4 5; do PERISCOPE_FC_SEED=random node --test "dist/**/*.property.test.js" || exit 1; done
+
+  # ---------------------------------------------------------------------------------------------
+  # Mutation testing. Runs on the schedule and on a manual dispatch only: it is minutes of compute
+  # per file under mutation and its output is a score, not a pass. `thresholds.break` is null, so
+  # the job reports and never fails the run on the number; the report is the artifact.
+  #
+  # Stryker's incremental file holds the previous run's results, so a run retests only the mutants
+  # whose code or tests changed. It travels in the report artifact, kept 90 days, rather than in a
+  # cache, which is dropped after seven days unread and is scoped to one branch: the newest report
+  # uploaded from main supplies it. Stryker writes a partial file when it is interrupted, and the
+  # step's limit sits under the job's, so a run stopped at its limit still uploads its progress.
+  # ---------------------------------------------------------------------------------------------
+  mutation:
+    name: mutation
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: install
+        run: npm ci
+
+      - name: restore the incremental file
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          npx tsc
-          for i in 1 2 3 4 5; do PERISCOPE_FC_SEED=random node --test "dist/**/*.property.test.js" || exit 1; done
+          run_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=mutation-report&per_page=100" \
+            --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | sort_by(.created_at) | last | .workflow_run.id // empty')
+          if [ -z "${run_id}" ]; then echo "no report from main to restore: a cold run"; exit 0; fi
+          if ! gh run download "${run_id}" --name mutation-report --dir reports; then
+            echo "the report of run ${run_id} could not be downloaded: a cold run"; exit 0
+          fi
+          if [ -f reports/stryker-incremental.json ]; then
+            echo "restored the incremental file from run ${run_id}"
+          else
+            echo "the report of run ${run_id} holds no incremental file: a cold run"
+          fi
 
       - name: mutation
+        timeout-minutes: 300
         run: npm run test:mutation
 
       - uses: actions/upload-artifact@v7
