@@ -286,10 +286,13 @@ the decision deadline.
   only when that is proven: its receiver is `cat` or `tee` whose output ends as data, or a message read
   from standard input (`git commit -F -`, `gh pr create` and `edit`, `az repos pr create` and `update`);
   its operator stands on a line that begins and ends outside every quote, substitution and group; the
-  receiver is the command that owns the redirect, under a name no function or alias on the line
-  redefines; and every heredoc in the command closes. Output ends as data in a plain file (not a device
-  or process path, `/dev/null` and `/dev/stderr` aside, and not a target that expands), on standard
-  error, printed, or in another `cat` or `tee` whose own output does. A pipe into anything else, a
+  receiver is the command that owns the redirect, under a name the line binds to nothing else (no
+  function by that name, and no `alias`, `hash -p` or `enable` anywhere on it); and every heredoc in the
+  command closes. Output ends as data in a plain file (not a device or process path, `/dev/null` and
+  `/dev/stderr` aside, and not a target that expands), on standard error while it is still the
+  caller's (no redirect of the command's own and no `exec` on the line has moved descriptor 2), printed
+  while no `exec` on the line has moved standard output, or in another `cat` or `tee` whose own output
+  does. A pipe into anything else, a
   process substitution (`> >(bash)`, `python3 <(cat <<'EOF' …)`) or a substitution handed to another
   program is no proof. A body fed to a shell stays where it is and is read line by line. Every other
   body, and the word of a here-string fed to a program that is neither a shell nor a data receiver, is
