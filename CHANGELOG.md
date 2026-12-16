@@ -6,6 +6,54 @@ for no wire or API change, minor for a protocol bump (the previous version stays
 minor), an agent SDK pin bump or an additive API, major for a wire change outside the window or a
 removed export. The package version and the wire protocol version are separate numbers.
 
+## [1.12.1] - 2026-12-16
+
+Protocol 20, the window `[19, 20]`, as in 1.12.0: no wire member, payload kind or reason is added or
+changed, and the public API is unchanged. The shell classifier finds, bounds and follows a heredoc as
+bash does, which closes ways around the boundary rules that a heredoc opened. A command it refused
+before is refused still, for the same reason.
+
+- Fixed: a heredoc fed to an interpreter is read whole whether or not it closes. A body the classifier
+  saw no closing line for was read only line by line, where a string such as
+  `os.system("git push origin main")` is never read as a command, and one unclosed heredoc in a command
+  dropped every such body in it; bash runs an unclosed body to the end of the input. Such a body is now
+  read whole, to the end of the input.
+- Fixed: a heredoc ends where bash ends it. The closing line was compared with its blanks trimmed, the
+  delimiter was read as letters, digits and underscores, and only the first `<<` on a line was read, so a
+  line `EOF ` closed a body bash goes on reading, `<<END-X` was read as `<<END`, and a second heredoc on
+  a line was never read. A body now ends on a line equal to its whole delimiter word, quotes removed and
+  leading tabs stripped under `<<-` alone, and every heredoc on a line is read, the bodies in turn.
+- Fixed: a `<<` opens a heredoc only where bash reads one as an operator, and its body starts where bash
+  starts it. Quotes were tracked a line at a time, with no escapes and no expansions, so a `<<` inside a
+  quote opened on an earlier line, inside `${…}`, `$[…]` or `$((…))`, or after a backslash opened a body
+  that blanked the plain command lines below it, a push among them; and a body started on the next line
+  of text, where a quote left open on the operator's line moves it further down.
+- Fixed: a heredoc body is data only where that is proven. Its receiver is the command that owns the
+  redirect, not the words after the last separator on the line, and a function or alias the line
+  defines under a receiver's name proves nothing. A `cat` or `tee` body is data only when its output ends
+  as data: in a plain file, on standard error, printed, or in another `cat` or `tee` whose own output
+  does. A body piped into a shell or an interpreter, written to a process substitution (`> >(bash)`) or
+  read through one (`python3 <(cat <<'EOF' …)`) was kept as data, and the push in it was never read.
+- Fixed: a here-string fed to a program that is neither a shell nor a data receiver is read whole, as
+  such a heredoc's body is.
+- Fixed: a command whose program word is not one plain name is read from that word on, after every
+  other reading, so `"$(git push)"`, and a script's line read as a command with a push in its string,
+  refuse. A word that is one parameter expansion is left to the expanded-command reading, which guesses
+  no program the line does not name. Read last, it adds a refusal only where nothing else refuses.
+- Security: the runtime dependencies resolve their patched releases. `ws`'s minimum rises to `^8.23.0`
+  (was `^8.21.2`), and the lockfile moves `cross-spawn` to 7.1.2, `hono` to 4.13.27 and
+  `@hono/node-server` to 2.1.13, all reached through `@modelcontextprotocol/sdk`, whose ranges already
+  admit them. `npm audit --omit=dev` reports none.
+- Security: an operator who runs opencode sessions installs `@opencode/sdk` 2.3.0, whose
+  `@opencode/util` pins `cross-spawn` at 7.0.6, a release with command-injection advisories on Windows.
+  The pin moves with an opencode release of its own
+  ([#48](https://github.com/naswerks/periscope/issues/48)).
+- Changed: CI's weekly property tests with fresh seeds run as a job of their own, and the mutation job
+  builds once per run instead of once per mutant, carries its incremental results from one report to
+  the next and runs under a five-hour limit, so it finishes and leaves a report. Dependabot leaves the
+  Copilot and opencode SDKs to a person, as it leaves the agent SDK: each is pinned exactly and moves by
+  a release of its own.
+
 ## [1.12.0] - 2026-11-22
 
 Protocol 20, the window `[19, 20]`, as in 1.11.1: no wire member, payload kind or reason is added or

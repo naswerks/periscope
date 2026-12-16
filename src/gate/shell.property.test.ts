@@ -271,6 +271,15 @@ const hasInterpreterToken = (text: string): boolean => parseCommand(text).hasInt
 /** Does the text end in an unpaired backslash, which escapes a blank appended after it? */
 const endsInEscape = (text: string): boolean => /(?:^|[^\\])(?:\\\\)*\\$/.test(text);
 
+/** Is the text's last line, past any leading tabs, the delimiter of a heredoc the text opens? */
+function lastLineClosesAHeredoc(text: string): boolean {
+  const lines = text.split('\n');
+  const last = (lines[lines.length - 1] ?? '').replace(/^\t+/, '');
+  if (lines.length < 2 || last === '') return false;
+  const word = last.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`<<-?[ \\t]*(?:'${word}'|"${word}"|\\\\?${word})(?=[\\s;&|()<>]|$)`).test(text);
+}
+
 /**
  * Does the command end outside a quote, and outside an escape, in both POSIX readings: comments stripped
  * as the split reading strips them, and as the escaped reading does, where a `#` after an escaped blank is
@@ -387,6 +396,42 @@ test('control: a nested quote left open inside bash -c does not hide a command a
   );
 });
 
+// Two inputs the weekly random seeds found: a heredoc whose closing line carries a trailing blank never
+// closes for bash, so its body runs to the end, and a tail appended after it is still inside that body.
+test('regression: a command whose heredoc never closes refuses alike with or without a tail', () => {
+  for (const [command, appended] of [
+    ['python <<EOF\nEOF  ; git branch ; cat <<EOF\ngit status -d\nEOF ', ''],
+    ['python <<EOF\nEOF  ; git branch ; cat <<EOF\nnpm -d\nEOF ', 'git status # '],
+  ] as const) {
+    assert.equal(refuses(command), refuses(`${command} ; ${appended}`), JSON.stringify([command, appended]));
+  }
+});
+
+/** Lines a heredoc's last line may be, of which only the exact delimiter closes it. */
+const closingLineArb = fc.constantFrom('EOF', 'EOF ', ' EOF', '\tEOF', 'EOF\t', '', 'EO F');
+
+test('a heredoc into an interpreter whose body pushes escalates as a push, whatever its last line is', () => {
+  fc.assert(
+    fc.property(
+      fc.constantFrom('python3', 'python3 -', 'node', 'perl', 'ruby', 'unknown-runner'),
+      fc.constantFrom('<<EOF', "<<'EOF'", '<<"EOF"', '<<-EOF', '<<\\EOF'),
+      fc.array(fc.constantFrom('x = 1', 'print("ok")', '# note', 'EOF = 0'), { maxLength: 3 }),
+      fc.constantFrom(
+        'os.system("git push origin main")',
+        'subprocess.run(["git", "push", "origin", "main"])',
+        'execSync("git push --force origin main")',
+      ),
+      closingLineArb,
+      (program, operator, before, push, closing) => {
+        const command = [`${program} ${operator}`, ...before, push, closing].join('\n');
+        const found = classifyShellCommand(command);
+        assert.equal(found?.reason, 'shell-boundary-command', JSON.stringify(command));
+      },
+    ),
+    RUNS,
+  );
+});
+
 // The tail is one line: a line it supplies can otherwise close a heredoc the head left open, and
 // the head's body (the very text that refused) becomes data the receiver never executes. That is
 // the parser reading the shell correctly, not a hole, so the claim is stated for a one-line tail.
@@ -414,12 +459,14 @@ test('a command that refuses still refuses with a one-line command appended afte
 // runs the push) and the escaped reading keeps the text after it, quotes included. Inside a
 // double-quoted span the escaped reading reads `\"` as a quote character, so `x "a\"` is still open
 // there. A command that ends in an unpaired backslash escapes the blank in front of the note, which is
-// then words of the command and not a comment, so the claim is stated for a command that does not.
+// then words of the command and not a comment, so the claim is stated for a command that does not. Nor
+// may its last line close a heredoc: bash closes one only on a line equal to its delimiter, so a note
+// appended to that line is text of the body, the heredoc stays open and its body runs on to the end.
 test('a trailing comment never changes the outcome of a command that ends outside a quote and an escape', () => {
   const note = fc
     .oneof(fc.string(), fc.constantFrom('git push origin main', "it's", 'do not merge', '"', 'EOF'))
     .filter((text) => !text.includes('\n') && !text.includes('\r'));
-  const eligible = anyTextArb.filter(endsOpenInBothReadings);
+  const eligible = anyTextArb.filter((text) => endsOpenInBothReadings(text) && !lastLineClosesAHeredoc(text));
   fc.assert(
     fc.property(eligible, note, (command, appended) => {
       assert.deepEqual(classifyShellCommand(`${command} # ${appended}`), classifyShellCommand(command));

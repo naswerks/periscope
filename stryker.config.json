@@ -1,8 +1,9 @@
 {
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
   "testRunner": "command",
+  "buildCommand": "npx tsc --noCheck",
   "commandRunner": {
-    "command": "npx tsc --noCheck && node --test \"dist/control/*.test.js\" \"dist/gate/*.test.js\" \"dist/state/*.test.js\""
+    "command": "node --test \"dist/control/*.test.js\" \"dist/gate/*.test.js\" \"dist/state/*.test.js\""
   },
   "coverageAnalysis": "off",
   "mutate": [
@@ -15,7 +16,7 @@
     "src/gate/decision.ts",
     "src/state/machine.ts"
   ],
-  "ignorePatterns": ["/dist", "/coverage"],
+  "ignorePatterns": ["/dist", "/coverage", "/reports"],
   "incremental": true,
   "incrementalFile": "reports/stryker-incremental.json",
   "reporters": ["clear-text", "html", "json"],

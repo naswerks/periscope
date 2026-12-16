@@ -57,8 +57,9 @@ export interface ParsedCommand {
    * Everything the shell could actually execute, reassembled — comments and inert data payloads
    * removed, separators preserved so a pattern spanning a compound still matches.
    *
-   * This is what the denylist layer scans. It is the raw command minus provable non-code, never a
-   * summary of it.
+   * It is the raw command minus provable non-code, never a summary of it. The classifier reads the
+   * invocations and the residual words, not this text; it is kept for an embedder that scans the
+   * command's text itself.
    */
   readonly scannable: string;
   /** True when a shell interpreter or eval token is present anywhere. See `INTERPRETER_NAMES`. */
@@ -87,6 +88,14 @@ export interface ParsedCommand {
    * @internal
    */
   readonly foreignHeredocBodies?: readonly string[];
+  /**
+   * Each command whose program word is not one plain name, as written from that word on: a quoted string or a
+   * call such as `os.system("git push origin main")` that lands at a command position. No program by such a name
+   * runs, but the words inside it are what a script around it runs, so the classifier reads them. Absent when there
+   * is none.
+   * @internal
+   */
+  readonly unnamedProgramCommands?: readonly string[];
 }
 
 /**
@@ -826,71 +835,573 @@ function splitWords(
 
 // ---------------------------------------------------------------------------
 
-interface HeredocIntro {
+/** A blank, as bash skips one between a redirect operator and its word. */
+const isBlank = (character: string | undefined): boolean => character === ' ' || character === '\t';
+
+/** What ends an unquoted word: a blank, a newline, or an operator character. */
+const ENDS_A_WORD: ReadonlySet<string> = new Set([' ', '\t', '\n', ';', '&', '|', '(', ')', '<', '>']);
+
+/** A `<<` or `<<-` redirect, and the body bash reads for it. */
+interface Heredoc {
+  /** Where the operator starts. */
+  readonly operator: number;
+  /** The delimiter as bash compares it: the operator's word with its quotes and backslashes removed. */
   readonly delimiter: string;
-  readonly index: number;
+  /** `<<-`: a line's leading tabs are stripped before it is compared with the delimiter. */
+  readonly stripTabs: boolean;
+  /** Inside a substitution, a process substitution, a subshell or a brace group. */
+  readonly nested: boolean;
+  /** The operator's line begins where a command can: no quote, substitution or continuation is open before it. */
+  readonly lineStartsClean: boolean;
+  /** The body begins on the next line: no quote, substitution or continuation runs past the operator's line. */
+  readonly bodyFollowsLine: boolean;
+  /** The body's first character. */
+  readonly bodyStart: number;
+  /** Where bash ends the body: the start of the line equal to the delimiter, or the end of the text. */
+  readonly end: number;
+  /** Where the body ends when each line is compared with its blanks trimmed; never after `end`. */
+  readonly trimmedEnd: number;
+  /** A line equal to the delimiter ends the body; an unclosed body runs to the end of the input. */
+  readonly closed: boolean;
+}
+
+type PendingHeredoc = Pick<Heredoc, 'operator' | 'delimiter' | 'stripTabs' | 'nested' | 'lineStartsClean'>;
+
+/** A `<<<` redirect and the word it hands its program. */
+interface HereString {
+  readonly operator: number;
+  /** The word as its program receives it, its quotes removed. */
+  readonly text: string;
+  readonly nested: boolean;
+  readonly lineStartsClean: boolean;
+}
+
+interface CommandFrame {
+  readonly kind: 'command';
+  /** What ends it: `)` for `$(`, `<(`, `>(` and a subshell, a backtick for a backtick substitution, nothing at the top. */
+  readonly closer: string;
+  readonly nested: boolean;
+  /** Brace groups open in it. */
+  braces: number;
+  /** Heredocs whose operator has been read and whose body starts after the next newline. */
+  pending: PendingHeredoc[];
+}
+
+type ScanFrame =
+  | CommandFrame
+  | { readonly kind: 'single' | 'ansi' | 'double' }
+  | { readonly kind: 'parameter'; depth: number }
+  | { readonly kind: 'arithmetic'; readonly closer: string; depth: number };
+
+interface HeredocScan {
+  readonly heredocs: readonly Heredoc[];
+  readonly hereStrings: readonly HereString[];
+  /** A heredoc operator with no word after it: bash refuses the line, so nothing about its bodies is proven. */
+  readonly malformed: boolean;
 }
 
 /**
- * The first top-level `<<DELIM` on a line, outside quotes. `<<<` is a here-string (one word) and is
- * deliberately not one.
+ * The word a redirect operator takes, from `start`, as bash reads it: up to an unquoted blank, newline or operator
+ * character, with single quotes, double quotes and backslashes honoured and removed.
  */
-function findHeredocIntro(line: string): HeredocIntro | null {
-  let quote = '';
-  for (let i = 0; i < line.length - 1; i += 1) {
-    const character = line[i] as string;
-    if (quote !== '') {
-      if (character === quote) quote = '';
+function readRedirectWord(text: string, start: number): { readonly end: number; readonly value: string } {
+  let value = '';
+  let i = start;
+  while (i < text.length) {
+    const character = text[i] as string;
+    if (ENDS_A_WORD.has(character)) break;
+    if (character === '\\') {
+      if (text[i + 1] !== '\n') value += text[i + 1] ?? '';
+      i += 2;
+    } else if (character === "'") {
+      const close = text.indexOf("'", i + 1);
+      const stop = close < 0 ? text.length : close;
+      value += text.slice(i + 1, stop);
+      i = stop + 1;
+    } else if (character === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') {
+        if (text[j] === '\\' && DOUBLE_QUOTE_ESCAPES.has(text[j + 1] ?? '')) j += 1;
+        value += text[j] ?? '';
+        j += 1;
+      }
+      i = j + 1;
+    } else {
+      value += character;
+      i += 1;
+    }
+  }
+  return { end: Math.min(i, text.length), value };
+}
+
+/**
+ * Every heredoc and here-string in the text, found where bash finds an operator: outside quotes, outside `${…}`,
+ * `$((…))`, `$[…]` and `((…))`, and not after a backslash. A heredoc's body starts after the newline that ends the
+ * line it is on, as bash reads it, so a quote or substitution still open at the end of the operator's own line moves
+ * the body down. The bodies a line opens are read one after another, each to a line equal to its delimiter or, when
+ * none comes, to the end of the input.
+ */
+function scanHeredocs(text: string): HeredocScan {
+  const heredocs: Heredoc[] = [];
+  const hereStrings: HereString[] = [];
+  let malformed = false;
+  const cleanLineStarts = new Set<number>([0]);
+  const top: CommandFrame = { kind: 'command', closer: '', nested: false, braces: 0, pending: [] };
+  const stack: ScanFrame[] = [top];
+
+  const lineEndOf = (index: number): number => {
+    const newline = text.indexOf('\n', index);
+    return newline < 0 ? text.length : newline;
+  };
+  const lineStartOf = (index: number): number => text.lastIndexOf('\n', index - 1) + 1;
+  const innermostCommand = (): CommandFrame => {
+    for (let k = stack.length - 1; k >= 0; k -= 1) {
+      const frame = stack[k] as ScanFrame;
+      if (frame.kind === 'command') return frame;
+    }
+    return top;
+  };
+  const enclosed = (frame: CommandFrame): boolean => frame.nested || frame.braces > 0;
+  const commandFrame = (closer: string): CommandFrame => ({
+    kind: 'command',
+    closer,
+    nested: true,
+    braces: 0,
+    pending: [],
+  });
+
+  // Reads the bodies a frame's heredocs wait for, from the newline at `newline`; returns where the text goes on.
+  const readBodies = (frame: CommandFrame, newline: number): number => {
+    let cursor = Math.min(newline + 1, text.length);
+    for (const pending of frame.pending) {
+      const bodyStart = cursor;
+      let end = text.length;
+      let trimmedEnd = text.length;
+      let after = text.length;
+      let closed = false;
+      let lineStart = bodyStart;
+      while (lineStart < text.length) {
+        const lineEnd = lineEndOf(lineStart);
+        const line = text.slice(lineStart, lineEnd);
+        if (trimmedEnd === text.length && line.trim() === pending.delimiter) trimmedEnd = lineStart;
+        if ((pending.stripTabs ? line.replace(/^\t+/, '') : line) === pending.delimiter) {
+          end = lineStart;
+          after = Math.min(lineEnd + 1, text.length);
+          closed = true;
+          break;
+        }
+        lineStart = lineEnd + 1;
+      }
+      heredocs.push({
+        ...pending,
+        bodyStart,
+        end,
+        trimmedEnd: Math.min(trimmedEnd, end),
+        closed,
+        bodyFollowsLine: newline === lineEndOf(pending.operator),
+      });
+      cursor = after;
+    }
+    frame.pending = [];
+    return cursor;
+  };
+
+  // Opens a substitution or an expansion at `index`; returns how many characters its opener takes, 0 for none.
+  const openExpansion = (index: number): number => {
+    const character = text[index];
+    if (character === '`') {
+      stack.push(commandFrame('`'));
+      return 1;
+    }
+    if (character !== '$') return 0;
+    const next = text[index + 1];
+    if (next === '(' && text[index + 2] === '(') {
+      stack.push({ kind: 'arithmetic', closer: '))', depth: 0 });
+      return 3;
+    }
+    if (next === '(') {
+      stack.push(commandFrame(')'));
+      return 2;
+    }
+    if (next === '{') {
+      stack.push({ kind: 'parameter', depth: 0 });
+      return 2;
+    }
+    if (next === '[') {
+      stack.push({ kind: 'arithmetic', closer: ']', depth: 0 });
+      return 2;
+    }
+    return 0;
+  };
+
+  let i = 0;
+  while (i < text.length) {
+    const frame = stack[stack.length - 1] as ScanFrame;
+    const character = text[i] as string;
+    const next = text[i + 1];
+
+    if (frame.kind === 'single') {
+      if (character === "'") stack.pop();
+      i += 1;
       continue;
     }
-    if (character === '"' || character === "'") {
-      quote = character;
+    if (frame.kind === 'ansi') {
+      if (character === "'") stack.pop();
+      i += character === '\\' ? 2 : 1;
       continue;
     }
-    if (character !== '<' || line[i + 1] !== '<') continue;
-    if (line[i + 2] === '<') {
+    if (frame.kind !== 'command') {
+      if (character === '\\') {
+        i += 2;
+        continue;
+      }
+      if (frame.kind === 'double' && character === '"') {
+        stack.pop();
+        i += 1;
+        continue;
+      }
+      if (frame.kind === 'parameter') {
+        if (character === '}' && frame.depth === 0) {
+          stack.pop();
+          i += 1;
+          continue;
+        }
+        if (character === '{') frame.depth += 1;
+        if (character === '}') frame.depth -= 1;
+        if (character === '"' || character === "'") {
+          stack.push({ kind: character === '"' ? 'double' : 'single' });
+          i += 1;
+          continue;
+        }
+      }
+      if (frame.kind === 'arithmetic') {
+        if (frame.closer === ']' && character === ']' && frame.depth === 0) {
+          stack.pop();
+          i += 1;
+          continue;
+        }
+        if (frame.closer === '))' && character === ')' && next === ')' && frame.depth === 0) {
+          stack.pop();
+          i += 2;
+          continue;
+        }
+        if (character === '(') frame.depth += 1;
+        if (character === ')' && frame.depth > 0) frame.depth -= 1;
+      }
+      const consumed = openExpansion(i);
+      i += consumed > 0 ? consumed : 1;
+      continue;
+    }
+
+    // A command frame.
+    if (frame.closer !== '' && character === frame.closer) {
+      // Heredocs opened inside a substitution and still waiting are read at the enclosing command's next newline.
+      stack.pop();
+      innermostCommand().pending.push(...frame.pending);
+      i += 1;
+      continue;
+    }
+    if (character === '\\') {
       i += 2;
       continue;
     }
-    let j = i + 2;
-    if (line[j] === '-') j += 1;
-    while (line[j] === ' ') j += 1;
-    let delimiterQuote = '';
-    if (line[j] === '"' || line[j] === "'") {
-      delimiterQuote = line[j] as string;
-      j += 1;
+    if (character === "'" || character === '"') {
+      stack.push({ kind: character === '"' ? 'double' : 'single' });
+      i += 1;
+      continue;
     }
-    const start = j;
-    while (j < line.length && /[A-Za-z0-9_]/.test(line[j] as string)) j += 1;
-    if (j === start) return null;
-    if (delimiterQuote !== '' && line[j] !== delimiterQuote) return null;
-    return { delimiter: line.slice(start, j), index: i };
+    if (character === '$' && (next === "'" || next === '"')) {
+      stack.push({ kind: next === "'" ? 'ansi' : 'double' });
+      i += 2;
+      continue;
+    }
+    const consumed = openExpansion(i);
+    if (consumed > 0) {
+      i += consumed;
+      continue;
+    }
+    if ((character === '<' || character === '>') && next === '(') {
+      stack.push(commandFrame(')'));
+      i += 2;
+      continue;
+    }
+    if (character === '<' && next === '<') {
+      const lineStartsClean = cleanLineStarts.has(lineStartOf(i));
+      if (text[i + 2] === '<') {
+        let start = i + 3;
+        while (isBlank(text[start])) start += 1;
+        const word = readRedirectWord(text, start);
+        hereStrings.push({ operator: i, text: word.value, nested: enclosed(frame), lineStartsClean });
+        i = Math.max(word.end, i + 3);
+        continue;
+      }
+      const stripTabs = text[i + 2] === '-';
+      let start = i + (stripTabs ? 3 : 2);
+      while (isBlank(text[start])) start += 1;
+      const word = readRedirectWord(text, start);
+      if (word.end === start) {
+        malformed = true;
+        i = Math.max(start, i + 2);
+        continue;
+      }
+      frame.pending.push({
+        operator: i,
+        delimiter: word.value,
+        stripTabs,
+        nested: enclosed(frame),
+        lineStartsClean,
+      });
+      i = word.end;
+      continue;
+    }
+    if (character === '(') {
+      if (next === '(') {
+        stack.push({ kind: 'arithmetic', closer: '))', depth: 0 });
+        i += 2;
+        continue;
+      }
+      // `name()` defines a function; any other `(` opens a subshell.
+      let after = i + 1;
+      while (isBlank(text[after])) after += 1;
+      if (text[after] === ')') {
+        i = after + 1;
+        continue;
+      }
+      stack.push(commandFrame(')'));
+      i += 1;
+      continue;
+    }
+    const startsAWord = i === 0 || /[\s;&|()]/.test(text[i - 1] as string);
+    if (character === '{' && startsAWord && (isBlank(next) || next === '\n')) {
+      frame.braces += 1;
+      i += 1;
+      continue;
+    }
+    if (character === '}' && startsAWord && frame.braces > 0) {
+      frame.braces -= 1;
+      i += 1;
+      continue;
+    }
+    if (character === '\n') {
+      i = frame.pending.length > 0 ? readBodies(frame, i) : i + 1;
+      if (stack.length === 1) cleanLineStarts.add(i);
+      continue;
+    }
+    i += 1;
   }
-  return null;
+  for (const frame of stack) {
+    if (frame.kind === 'command' && frame.pending.length > 0) readBodies(frame, text.length);
+  }
+  return { heredocs, hereStrings, malformed };
+}
+
+/** A token of one line: a word, its quotes removed in `value`, or an operator. */
+interface LineToken {
+  readonly text: string;
+  readonly value: string;
+  readonly operator: boolean;
+  readonly start: number;
+}
+
+const LINE_OPERATOR = /^(?:\d*(?:<<<|<<-|<<|<>|<&|>>|>\||>&|<|>)|&>>|&>|\|\||\|&|&&|;;|[|&;()])/;
+
+/** Operators that end a command. Every other operator is a redirect, which takes the next word as its target. */
+const CONTROL_OPERATORS: ReadonlySet<string> = new Set(['|', '|&', '||', '&&', ';', ';;', '&', '(', ')']);
+
+/**
+ * One line's words and operators, as bash splits them. Null when the line holds what this reading does not follow
+ * (a substitution, a `${…}` expansion, or a quote the line does not close): a line read only in part proves nothing.
+ */
+function lexLine(line: string): LineToken[] | null {
+  const opensExpansion = (index: number): boolean =>
+    line[index] === '`' || (line[index] === '$' && /[({[]/.test(line[index + 1] ?? ''));
+  const tokens: LineToken[] = [];
+  let i = 0;
+  while (i < line.length) {
+    if (isBlank(line[i])) {
+      i += 1;
+      continue;
+    }
+    const operator = LINE_OPERATOR.exec(line.slice(i));
+    if (operator !== null) {
+      tokens.push({ text: operator[0], value: operator[0], operator: true, start: i });
+      i += operator[0].length;
+      continue;
+    }
+    let value = '';
+    let j = i;
+    while (j < line.length && !ENDS_A_WORD.has(line[j] as string)) {
+      const character = line[j] as string;
+      if (opensExpansion(j)) return null;
+      if (character === '\\') {
+        value += line[j + 1] ?? '';
+        j += 2;
+      } else if (character === "'") {
+        const close = line.indexOf("'", j + 1);
+        if (close < 0) return null;
+        value += line.slice(j + 1, close);
+        j = close + 1;
+      } else if (character === '"') {
+        let k = j + 1;
+        while (k < line.length && line[k] !== '"') {
+          if (opensExpansion(k)) return null;
+          if (line[k] === '\\' && DOUBLE_QUOTE_ESCAPES.has(line[k + 1] ?? '')) k += 1;
+          value += line[k] ?? '';
+          k += 1;
+        }
+        if (k >= line.length) return null;
+        j = k + 1;
+      } else {
+        value += character;
+        j += 1;
+      }
+    }
+    tokens.push({ text: line.slice(i, j), value, operator: false, start: i });
+    i = j;
+  }
+  return tokens;
+}
+
+/** One command of a lexed line: its words, its redirects, and the operator after it. */
+interface LineCommand {
+  /** The command's words, its redirects and their targets left out. */
+  readonly words: readonly LineToken[];
+  readonly redirects: readonly { readonly operator: string; readonly target: LineToken }[];
+  /** The operator that ends the command, if one does. */
+  readonly after: LineToken | undefined;
+  readonly afterIndex: number;
+}
+
+/** The command around the token at `index`. Null when it opens inside a subshell or a redirect has no word. */
+function commandAround(tokens: readonly LineToken[], index: number): LineCommand | null {
+  const isControl = (token: LineToken | undefined): boolean =>
+    token !== undefined && token.operator && CONTROL_OPERATORS.has(token.text);
+  let from = index;
+  while (from > 0 && !isControl(tokens[from - 1])) from -= 1;
+  let to = index;
+  while (to < tokens.length && !isControl(tokens[to])) to += 1;
+  if (tokens[from - 1]?.text === '(') return null;
+  const words: LineToken[] = [];
+  const redirects: { operator: string; target: LineToken }[] = [];
+  for (let k = from; k < to; k += 1) {
+    const token = tokens[k] as LineToken;
+    if (!token.operator) {
+      words.push(token);
+      continue;
+    }
+    const target = tokens[k + 1];
+    if (target === undefined || target.operator) return null;
+    redirects.push({ operator: token.text, target });
+    k += 1;
+  }
+  return { words, redirects, after: tokens[to], afterIndex: to };
+}
+
+/** A command's words from its program on: an opening keyword and leading assignments left out. */
+function programWords(command: LineCommand): string[] {
+  let k = 0;
+  while (
+    k < command.words.length &&
+    (OPENER_KEYWORDS.has((command.words[k] as LineToken).value.toLowerCase()) ||
+      ASSIGNMENT_WORD.test((command.words[k] as LineToken).text))
+  )
+    k += 1;
+  return command.words.slice(k).map((word) => word.value);
+}
+
+/** Whether the text defines a function by this name, or defines an alias at all. */
+function redefines(text: string, name: string): boolean {
+  const word = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return (
+    new RegExp(`(?:^|[\\s;&|(){}])(?:function\\s+)?${word}\\s*\\(\\s*\\)`, 'i').test(text) ||
+    new RegExp(`(?:^|[\\s;&|(){}])function\\s+${word}(?=[\\s({]|$)`, 'i').test(text) ||
+    /(?:^|[\s;&|(){}])alias(?=\s|$)/.test(text)
+  );
+}
+
+/** Redirects of standard output. */
+const STDOUT_REDIRECT = /^(?:1?(?:>|>>|>\||>&)|&>>?)$/;
+
+/** A redirect target naming a plain file: no expansion, and no device or process path but `/dev/null` and `/dev/stderr`. */
+function isInertFile(target: LineToken): boolean {
+  const path = target.value;
+  if (path === '' || /[$`]/.test(target.text)) return false;
+  if (path === '/dev/null' || path === '/dev/stderr') return true;
+  return !path.startsWith('/dev/') && !path.startsWith('/proc/');
 }
 
 /**
- * Which program is receiving this line's heredoc, for the data-sink decision.
- *
- * A heredoc into an interpreter is code and stays scanned. That is why the set of sinks is an
- * allowlist rather than "anything but a shell": an unknown receiver might execute its input, and
- * unknown-means-scan is the only direction that cannot open a door.
+ * Whether a data receiver's output is proven to end as data: in a plain file (`isInertFile`), on standard error,
+ * printed, or handed to another `cat` or `tee` whose own output is followed the same way. A pipe into anything
+ * else, a process substitution, a file descriptor or a target that expands is no proof.
  */
-function heredocReceiverIsDataSink(line: string, upTo: number): boolean {
-  const tokens = heredocReceivingTokens(line, upTo);
-  if (tokens.length === 0) return false;
-  const program = programNameOf(tokens[0] as string);
-  if (DATA_RECEIVERS.has(program)) return true;
-  if (program === 'git') return tokens.some((token) => token === 'commit');
-  if (program === 'gh') {
-    const words = tokens.slice(1).filter((token) => !token.startsWith('-'));
-    return words[0] === 'pr' && (words[1] === 'create' || words[1] === 'edit');
+function outputIsData(text: string, tokens: readonly LineToken[], command: LineCommand): boolean {
+  const outputs = command.redirects.filter((redirect) => STDOUT_REDIRECT.test(redirect.operator));
+  const output = outputs[outputs.length - 1];
+  if (output !== undefined) {
+    if (/^1?>&$/.test(output.operator) && /^(?:\d+|-)$/.test(output.target.value)) {
+      return output.target.value === '2';
+    }
+    return isInertFile(output.target);
   }
-  if (program === 'az') return isAzurePullRequestWrite(tokens.slice(1));
-  return false;
+  const after = command.after?.text;
+  if (
+    after === undefined ||
+    after === ';' ||
+    after === ';;' ||
+    after === '&' ||
+    after === '&&' ||
+    after === '||'
+  ) {
+    return true;
+  }
+  if (after !== '|' && after !== '|&') return false;
+  const next = commandAround(tokens, command.afterIndex + 1);
+  if (next === null) return false;
+  const program = programNameOf(programWords(next)[0] ?? '');
+  return DATA_RECEIVERS.has(program) && !redefines(text, program) && outputIsData(text, tokens, next);
 }
 
-/** The words of the segment that receives this line's heredoc, up to its `<<`. */
+/**
+ * Whether a receiver keeps what it is handed as data: `cat` or `tee` whose output is proven to end as data, or a
+ * message read from standard input (`git commit -F -`, `gh pr create` and `gh pr edit`, `az repos pr create` and
+ * `update`), whose output is the tool's own. A receiver whose name the line defines as a function, or a line that
+ * defines an alias, proves nothing.
+ */
+function receivesData(text: string, tokens: readonly LineToken[], command: LineCommand): boolean {
+  const words = programWords(command);
+  const program = programNameOf(words[0] ?? '');
+  if (program === '' || redefines(text, program)) return false;
+  if (program === 'git') return words.includes('commit');
+  if (program === 'gh') {
+    const positional = words.slice(1).filter((word) => !word.startsWith('-'));
+    return positional[0] === 'pr' && (positional[1] === 'create' || positional[1] === 'edit');
+  }
+  if (program === 'az') return isAzurePullRequestWrite(words.slice(1));
+  return DATA_RECEIVERS.has(program) && outputIsData(text, tokens, command);
+}
+
+/** How a receiver treats what a heredoc or here-string hands it. */
+type Receiving = 'data' | 'shell' | 'other';
+
+/** How the receiver of the redirect at `operator` treats it, read from its whole line; null when the line cannot be read. */
+function receivingOf(text: string, operator: number): Receiving | null {
+  const lineStart = text.lastIndexOf('\n', operator - 1) + 1;
+  const newline = text.indexOf('\n', operator);
+  const tokens = lexLine(text.slice(lineStart, newline < 0 ? text.length : newline));
+  if (tokens === null) return null;
+  const offset = operator - lineStart;
+  const index = tokens.findIndex(
+    (token) => token.operator && token.start <= offset && offset < token.start + token.text.length,
+  );
+  if (index < 0) return null;
+  const command = commandAround(tokens, index);
+  if (command === null) return null;
+  if (command.words.some((word) => HEREDOC_SHELLS.has(programNameOf(word.value)))) return 'shell';
+  return receivesData(text, tokens, command) ? 'data' : 'other';
+}
+
+/** The words of the segment that receives a heredoc on `line`, up to its `<<`, by the raw separators. */
 function heredocReceivingTokens(line: string, upTo: number): string[] {
   let segmentStart = 0;
   let quote = '';
@@ -910,12 +1421,38 @@ function heredocReceivingTokens(line: string, upTo: number): string[] {
 }
 
 /**
- * Is a shell receiving this line's heredoc, so its body is a script read line by line? Any word of the
- * receiving segment naming one counts, behind a launcher too (`sudo bash <<EOF`): reading a shell's body
- * only as lines is what was done before, and a receiver that is no shell is read further, never less.
+ * Whether a shell receives the redirect at `operator`, when its line cannot be read whole: any word of the raw
+ * segment before it naming one counts, behind a launcher too (`sudo bash <<EOF`). It decides only between a
+ * shell's body, read line by line, and one read whole as well, so it can never make a body data.
  */
-function heredocReceiverIsShell(line: string, upTo: number): boolean {
-  return heredocReceivingTokens(line, upTo).some((token) => HEREDOC_SHELLS.has(programNameOf(token)));
+function segmentNamesAShell(text: string, operator: number): boolean {
+  const lineStart = text.lastIndexOf('\n', operator - 1) + 1;
+  return heredocReceivingTokens(text.slice(lineStart, operator), operator - lineStart).some((token) =>
+    HEREDOC_SHELLS.has(programNameOf(token)),
+  );
+}
+
+/**
+ * How a heredoc's receiver treats its body. Only a heredoc on a line that begins and ends outside every quote,
+ * substitution and group, its body on the next line, has its receiver read from the line; any other is a shell's,
+ * by the raw segment, or else read whole. A heredoc inside a substitution is never data here: the words of a
+ * substitution are scanned where it stands, a message flag's value included.
+ */
+function heredocReceiving(text: string, heredoc: Heredoc): Receiving {
+  if (!heredoc.nested && heredoc.lineStartsClean && heredoc.bodyFollowsLine) {
+    const read = receivingOf(text, heredoc.operator);
+    if (read !== null) return read;
+  }
+  return segmentNamesAShell(text, heredoc.operator) ? 'shell' : 'other';
+}
+
+/** How a here-string's receiver treats its word, by the same reading as a heredoc's. */
+function hereStringReceiving(text: string, hereString: HereString): Receiving {
+  if (!hereString.nested && hereString.lineStartsClean) {
+    const read = receivingOf(text, hereString.operator);
+    if (read !== null) return read;
+  }
+  return segmentNamesAShell(text, hereString.operator) ? 'shell' : 'other';
 }
 
 /**
@@ -939,45 +1476,55 @@ function withoutHashComment(line: string): string {
   return line;
 }
 
-/**
- * Blank the bodies of heredocs whose receiver only ever treats them as data, and set aside, whole, the
- * bodies of heredocs whose receiver is neither a data sink nor a shell.
- *
- * Such a body stays where it is, read line by line as before; set aside it is also read in one piece,
- * because a program like `python -` runs a string in it as a command, and only the whole body holds that
- * string's words in order. An unterminated heredoc leaves everything in place — the over-refusal direction.
- */
-function separateHeredocBodies(command: string): { text: string; payloads: string[]; foreign: string[] } {
-  const lines = command.split('\n');
-  const payloads: string[] = [];
-  const foreign: string[] = [];
+/** A body read whole, from `start` to `end`, each line's `#` comment blanked. */
+function wholeBody(text: string, start: number, end: number): string {
+  return text.slice(start, end).replace(/\n$/, '').split('\n').map(withoutHashComment).join('\n');
+}
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const intro = findHeredocIntro(lines[i] as string);
-    if (intro === null) continue;
-
-    let terminator = i + 1;
-    while (terminator < lines.length && (lines[terminator] as string).trim() !== intro.delimiter)
-      terminator += 1;
-    if (terminator >= lines.length) return { text: command, payloads: [], foreign: [] };
-
-    if (heredocReceiverIsDataSink(lines[i] as string, intro.index)) {
-      for (let body = i + 1; body < terminator; body += 1) {
-        payloads.push(lines[body] as string);
-        lines[body] = '';
-      }
-    } else if (!heredocReceiverIsShell(lines[i] as string, intro.index)) {
-      foreign.push(
-        lines
-          .slice(i + 1, terminator)
-          .map(withoutHashComment)
-          .join('\n'),
-      );
-    }
-    i = terminator;
+/** The text with every character but a newline removed from each range, so lines keep their places. */
+function blanked(text: string, ranges: readonly (readonly [number, number])[]): string {
+  let result = '';
+  let from = 0;
+  for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) {
+    if (start < from) continue;
+    result += text.slice(from, start) + text.slice(start, end).replace(/[^\n]/g, '');
+    from = end;
   }
+  return result + text.slice(from);
+}
 
-  return { text: lines.join('\n'), payloads, foreign };
+/**
+ * Set aside heredoc bodies as bash reads them.
+ *
+ * A body is blanked as data only where it is proven to be: its receiver keeps it as data (`receivesData`), its
+ * operator stands on a line that begins and ends outside every quote, substitution and group, and every heredoc in
+ * the command closes; only the lines both a bash-exact and a blank-trimmed delimiter line call the body are blanked.
+ * A body fed to a shell stays in place and is read line by line. Every other body stays in place and is also set
+ * aside whole, under bash's extent and the trimmed one, as is
+ * a here-string's word fed to a program that is neither a shell nor a data receiver: such a program, `python -` or
+ * one this reading cannot place, may run a string in it as a command, and only the whole body shows that string's
+ * words in order.
+ */
+function separateHeredocBodies(command: string): { text: string; foreign: string[] } {
+  const scan = scanHeredocs(command);
+  const everyBodyCloses = !scan.malformed && scan.heredocs.every((heredoc) => heredoc.closed);
+  const blanks: (readonly [number, number])[] = [];
+  const foreign: string[] = [];
+  for (const heredoc of scan.heredocs) {
+    const receiving = heredocReceiving(command, heredoc);
+    if (receiving === 'data') {
+      if (everyBodyCloses) blanks.push([heredoc.bodyStart, heredoc.trimmedEnd]);
+      continue;
+    }
+    if (receiving === 'shell') continue;
+    foreign.push(wholeBody(command, heredoc.bodyStart, heredoc.end));
+    if (heredoc.trimmedEnd < heredoc.end)
+      foreign.push(wholeBody(command, heredoc.bodyStart, heredoc.trimmedEnd));
+  }
+  for (const hereString of scan.hereStrings) {
+    if (hereStringReceiving(command, hereString) === 'other') foreign.push(hereString.text);
+  }
+  return { text: blanked(command, blanks), foreign };
 }
 
 // ---------------------------------------------------------------------------
@@ -1146,11 +1693,14 @@ export function parseCommand(command: string, dialect: ShellDialect = 'posix'): 
  */
 function readingOf(words: WordsOfText, escapes: boolean, posix: boolean): ParsedCommand {
   const expanded = posix ? expansionCommands(words.body, words.hasInterpreter, escapes) : [];
+  const { invocations, scannable, unnamedProgramCommands } = positionsOf(words.tokens, posix);
   return {
-    ...positionsOf(words.tokens, posix),
+    invocations,
+    scannable,
     hasInterpreter: words.hasInterpreter,
     ...(expanded.length > 0 ? { expandedCommands: expanded } : {}),
     ...(words.foreign.length > 0 ? { foreignHeredocBodies: words.foreign } : {}),
+    ...(unnamedProgramCommands.length > 0 ? { unnamedProgramCommands } : {}),
   };
 }
 
@@ -1270,6 +1820,15 @@ function withCommandWordsUnquoted(tokens: readonly string[]): string[] {
 /** A word a POSIX shell reads as an assignment when it leads a command: `NAME=value` or `NAME+=value`. */
 const ASSIGNMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 
+/** A program word that is one plain name or path, as written: no quote, blank, expansion or bracket in it. */
+const PLAIN_PROGRAM_WORD = /^[A-Za-z0-9_.,:+@%~/\\-]*$/;
+
+/**
+ * A program word that is one parameter expansion and nothing else (`$AZ`, `"${TOOL}"`, `$1`): which program it
+ * names is the expanded-command reading's to decide, and that reading guesses no program the line does not name.
+ */
+const PARAMETER_PROGRAM_WORD = /^"?\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])"?$/;
+
 /**
  * A command's tokens read position by position: its invocations and the text a classifier may scan.
  *
@@ -1281,9 +1840,10 @@ const ASSIGNMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 function positionsOf(
   tokens: readonly string[],
   assignments: boolean,
-): { invocations: Invocation[]; scannable: string } {
+): { invocations: Invocation[]; scannable: string; unnamedProgramCommands: string[] } {
   const invocations: Invocation[] = [];
   const scannableTokens: string[] = [];
+  const unnamedProgramCommands: string[] = [];
 
   let position: string[] = [];
   let atCommandPosition = true;
@@ -1295,9 +1855,11 @@ function positionsOf(
       const read = readInvocation(position);
       invocations.push(read.invocation);
       scannableTokens.push(...read.scannable);
-      if (assignments) {
-        const program = position.findIndex((token) => !ASSIGNMENT_WORD.test(token));
-        if (program > 0) invocations.push(readInvocation(position.slice(program)).invocation);
+      const program = position.findIndex((token) => !ASSIGNMENT_WORD.test(token));
+      if (assignments && program > 0) invocations.push(readInvocation(position.slice(program)).invocation);
+      const programWord = position[program] ?? '';
+      if (!PLAIN_PROGRAM_WORD.test(programWord) && !PARAMETER_PROGRAM_WORD.test(programWord)) {
+        unnamedProgramCommands.push(position.slice(program).join(' '));
       }
     }
     position = [];
@@ -1327,5 +1889,5 @@ function positionsOf(
   }
   closePosition();
 
-  return { invocations, scannable: scannableTokens.join(' ') };
+  return { invocations, scannable: scannableTokens.join(' '), unnamedProgramCommands };
 }

@@ -565,18 +565,14 @@ function classifyReading(parsed: ParsedCommand): Refusal | null {
     const rule = BOUNDARY_RULES.find((candidate) => candidate.fires(invocation));
     if (rule !== undefined) return refusal('shell-boundary-command', `${rule.name}: ${rule.detail}`);
   }
-  // A heredoc body fed to a program that is neither a shell nor a data sink is read whole as well, Layer 1
-  // only: `os.system("git push origin main")` keeps its quoted string as one word, which nothing reads as a
-  // command, while the whole body breaks at the quote and holds the push in order. A string naming no
+  // A heredoc body or here-string fed to a program that is neither a shell nor a data sink is read whole as
+  // well, Layer 1 only: `os.system("git push origin main")` keeps its quoted string as one word, which nothing
+  // reads as a command, while the whole body breaks at the quote and holds the push in order. A string naming no
   // boundary operation still flows, and the allowlist never reads a git word there.
-  const bodies = (parsed.foreignHeredocBodies ?? []).map((body): Invocation => ({
-    program: '',
-    globalFlags: [],
-    verb: null,
-    args: [body],
-    dataPayloads: [],
-  }));
-  const residual = residualRefusal([...parsed.invocations, ...bodies]);
+  const residual = residualRefusal([
+    ...parsed.invocations,
+    ...(parsed.foreignHeredocBodies ?? []).map(asText),
+  ]);
   if (residual !== null) return refusal('shell-boundary-command', `${residual.name}: ${residual.detail}`);
 
   // Layer 2 — the git verb allowlist. Non-git invocations are not this layer's business; shell
@@ -602,5 +598,17 @@ function classifyReading(parsed: ParsedCommand): Refusal | null {
     }
   }
 
+  // A command whose program word is not one plain name is read last, from that word on, Layer 1 only: where a
+  // string such as `os.system("git push origin main")` lands at a command position, no program by that name runs,
+  // but the push in it is what the script around it runs. Read last, it adds a refusal only where nothing else
+  // refuses and never changes the reason of one.
+  const unnamed = residualRefusal((parsed.unnamedProgramCommands ?? []).map(asText));
+  if (unnamed !== null) return refusal('shell-boundary-command', `${unnamed.name}: ${unnamed.detail}`);
+
   return null;
+}
+
+/** A text read by the residual check as the words of one invocation with no program. */
+function asText(text: string): Invocation {
+  return { program: '', globalFlags: [], verb: null, args: [text], dataPayloads: [] };
 }
