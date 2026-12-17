@@ -131,6 +131,35 @@ somebody reads. How each reads here:
 - Every decode-ok vector is validated against `frame` by a second validator (ajv, a development dependency
   of the pin alone).
 
+### The gate's cases
+
+`contracts/gate-vectors/` holds the shell classifier's answers, for a consumer that classifies shell
+commands itself to test against. There is one file per reading (`posix.json`, `powershell.json`, `cmd.json`)
+and one case per line, sorted by command. Each case is:
+
+- `id`: the first 16 hex digits of the SHA-256 of the reading, a newline and the command, so a case added
+  later moves no other id;
+- `command`;
+- `reading`;
+- `reason`: the refusal's reason, or `null` when the command flows;
+- `rule`: the boundary rule that fired, when the reason is `shell-boundary-command`.
+
+The cases are recorded, never typed. `src/pins/gate-vectors.test.ts` runs the gate's test files
+(`src/gate/*.test.ts`) once more with a recorder loaded (`src/test-support/gate-recorder.ts`).
+
+- **What is recorded.** Each command a test hands `parseCommand` or `classifyShellCommand`, at the outermost
+  call, with the reading it was read under. A command a test builds from a template or from parts is recorded
+  as it ran.
+- **What joins them.** The shapes `scripts/classifier-shapes.mjs` names, under every reading.
+- **Who answers.** The classifier answers each one in the pin, and the pin compares its answers with the files.
+- **What is left out.** The property tests (`*.property.test.ts`), because their commands are drawn at random,
+  and the live tests.
+- **What is red.** The pin names the files that classify (`CLASSIFYING`). It is red when one of them records
+  nothing, when another starts to, and when a classification's reading cannot be told.
+
+A test that adds a command to the gate's tests adds a case at the next `npm run contracts:update`, and that
+diff is read like any other contract's.
+
 ## Mutation testing
 
 `npm run test:mutation` runs Stryker over the codec, sequence, queue, backoff, command parser,

@@ -13,6 +13,10 @@ removed export. The package version and the wire protocol version are separate n
   body is checked by, and the list of checks no schema carries. A consumer in another language reads it in
   place of `codec.ts`. `CONTRIBUTING.md` § Contracts describes its keys and the keywords it uses; a pin
   renders it again on every run.
+- Added: `contracts/gate-vectors/`, shipped in the package: the shell classifier's answer for each command
+  the gate's own tests classify and each named shape, under each reading it was read in (POSIX, PowerShell,
+  `cmd`). Each case has a stable id, its command, its reading, and the refusal's reason and boundary rule,
+  or none. The cases are recorded from the tests as they run, never typed.
 
 ## [1.12.2] - 2026-12-16
 
