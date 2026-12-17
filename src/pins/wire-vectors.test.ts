@@ -2662,6 +2662,38 @@ const AUTHORED_WIRES: readonly AuthoredWire[] = [
     controlWire({ kind: 'link_ping', nonce: 'nonce-1', futureField: 'from a newer peer' }),
   ),
 
+  // Tolerances: a lone surrogate, which `JSON.stringify` writes as a `\u` escape and `JSON.parse` reads
+  // back as written. In a member name of an item's own, in a member name at the frame's top level, and as
+  // a key and inside a value of a tool's input, each decodes as it was sent.
+  asParsed(
+    'session_update.agent-item-lone-surrogate-member',
+    sessionWire({
+      kind: 'session_update',
+      body: {
+        update: 'agent_item',
+        runtime: 'claude',
+        item: { ...ITEM_AGENT_TEXT, '\ud800': 'a member named by half a pair' },
+        observedAt: AT,
+      },
+    }),
+  ),
+  asParsed(
+    'session_prompt.lone-surrogate-frame-key',
+    sessionWire({ kind: 'session_prompt', text: 'hello' }, { '\udfff': 'a member named by half a pair' }),
+  ),
+  asParsed(
+    'session_update.agent-item-lone-surrogate-tool-input',
+    sessionWire({
+      kind: 'session_update',
+      body: {
+        update: 'agent_item',
+        runtime: 'claude',
+        item: { ...ITEM_TOOL_CALL, input: { command: 'echo \ud83d', '\udc00': 'half a pair' } },
+        observedAt: AT,
+      },
+    }),
+  ),
+
   // Tolerances: the two members the codec defaults when an older peer omits them.
   {
     name: 'bulk_delivered.without-stat-pair',

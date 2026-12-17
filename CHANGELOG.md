@@ -21,6 +21,9 @@ removed export. The package version and the wire protocol version are separate n
   on `@naswerks/periscope/protocol` and the main entry: every key a host's configuration takes, and the ones a
   controller may set with `host_configure`. They live in `src/core/config-keys.ts` now; `src/host/config-file.ts`
   re-exports them as before.
+- Added: three wire vectors with a lone surrogate, written as JSON writes one (a `\u` escape): a member
+  name of an agent item's own, a member name at a frame's top level, and a key and a value in a tool call's
+  input. Each decodes as it was sent, so a consumer can hold its own reader to the same answer.
 
 ## [1.12.2] - 2026-12-16
 
