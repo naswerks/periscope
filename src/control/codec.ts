@@ -524,53 +524,122 @@ function carryIssues(
 const transitionControlTierSchema = controlTierSchema.nullable().optional();
 
 /**
- * The checks a body earns by its `update`, for the bodies protocols 15 and 16 added shapes to. Every
- * other body is open JSON, exactly as before.
+ * The schemas a session body is checked against, by the name the published schema gives each: the
+ * five a body's `update` selects, and one per fact and per item kind this build models (`fact.<kind>`,
+ * `item.<kind>`).
  */
+export const BODY_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
+  agentMessageRuntime: agentMessageRuntimeSchema,
+  transitionControlTier: transitionControlTierSchema,
+  agentFactsBody: agentFactsBodySchema,
+  agentItemBody: agentItemBodySchema,
+  agentFragmentBody: agentFragmentBodySchema,
+  ...Object.fromEntries(Object.entries(FACT_SCHEMAS).map(([kind, schema]) => [`fact.${kind}`, schema])),
+  ...Object.fromEntries(Object.entries(ITEM_SCHEMAS).map(([kind, schema]) => [`item.${kind}`, schema])),
+};
+
+/** One row of the body dispatch. Every path is a list of member names, read from the body. */
+export interface BodyDispatchRow {
+  /** The body's `update`. */
+  readonly update: string;
+  /** The lane it is checked on: `update`, `delta`, or `either`. */
+  readonly lane: 'update' | 'delta' | 'either';
+  /** The name in `BODY_SCHEMAS` of the schema the value at `at` is checked against. */
+  readonly schema: string;
+  /** Where that value is: empty for the body itself. A step that is not an object leaves it unchecked. */
+  readonly at: readonly string[];
+  /**
+   * Once `schema` passes: the member at `by` names a kind, and the value at `at` is checked against
+   * `BODY_SCHEMAS[prefix + '.' + kind]`, when this build models that kind.
+   */
+  readonly family?: {
+    readonly prefix: string;
+    readonly by: readonly string[];
+    readonly at: readonly string[];
+  };
+  /** Once `schema` passes: the value at `at` is held to the byte budget the named check states. */
+  readonly budget?: { readonly check: string; readonly at: readonly string[] };
+}
+
+/**
+ * The checks a session body earns by its `update` and its lane, for the bodies protocols 15 and 16
+ * added shapes to. Every other body is open JSON. `checkBody` reads this table, and the published
+ * schema carries it as it is (`contracts/wire-schema.json`, `dispatch`), so the dispatch a consumer
+ * reads is the one this codec runs.
+ */
+export const BODY_DISPATCH: readonly BodyDispatchRow[] = [
+  { update: 'agent_message', lane: 'either', schema: 'agentMessageRuntime', at: [] },
+  // Only the tier protocol 15 added is checked; the rest of a transition stays unnarrowed.
+  {
+    update: 'state_transition',
+    lane: 'update',
+    schema: 'transitionControlTier',
+    at: ['transition', 'controlTier'],
+  },
+  {
+    update: 'agent_facts',
+    lane: 'update',
+    schema: 'agentFactsBody',
+    at: [],
+    family: { prefix: 'fact', by: ['fact', 'kind'], at: ['fact'] },
+  },
+  {
+    update: 'agent_item',
+    lane: 'update',
+    schema: 'agentItemBody',
+    at: [],
+    family: { prefix: 'item', by: ['item', 'kind'], at: ['item'] },
+    budget: { check: 'agent-item-bytes', at: ['item'] },
+  },
+  { update: 'agent_fragment', lane: 'delta', schema: 'agentFragmentBody', at: [] },
+];
+
+/** The byte budgets a dispatch row can name, by the id the codec's list of its checks gives each. */
+const BODY_BUDGETS: Readonly<Record<string, { bytes: number; what: string; takes: string }>> = {
+  'agent-item-bytes': { bytes: MAX_AGENT_ITEM_BYTES, what: 'the item', takes: 'an item takes' },
+};
+
+/** The value at `path` under `value`, or `MISSING` when a step on the way is not an object. */
+const MISSING = Symbol('missing');
+function valueAt(value: unknown, path: readonly string[]): unknown {
+  let here = value;
+  for (const step of path) {
+    if (typeof here !== 'object' || here === null || Array.isArray(here)) return MISSING;
+    here = (here as Record<string, unknown>)[step];
+  }
+  return here;
+}
+
+/** The checks a body earns by its `update` and its lane: the row of `BODY_DISPATCH` that names them. */
 function checkBody(body: JsonObject, lane: 'update' | 'delta', ctx: BodyCheckContext): void {
   const update = body['update'];
-  if (update === 'agent_message') {
-    carryIssues(agentMessageRuntimeSchema.safeParse(body), [], ctx);
-    return;
+  const row = BODY_DISPATCH.find(
+    (candidate) => candidate.update === update && (candidate.lane === 'either' || candidate.lane === lane),
+  );
+  if (row === undefined) return;
+  const checked = valueAt(body, row.at);
+  const schema = BODY_SCHEMAS[row.schema];
+  if (checked === MISSING || schema === undefined) return;
+  const parsed = schema.safeParse(checked);
+  carryIssues(parsed, row.at, ctx);
+  if (!parsed.success) return;
+  if (row.family !== undefined) {
+    const kind = valueAt(parsed.data, row.family.by);
+    const member = typeof kind === 'string' ? BODY_SCHEMAS[`${row.family.prefix}.${kind}`] : undefined;
+    const value = valueAt(parsed.data, row.family.at);
+    if (member !== undefined && value !== MISSING) carryIssues(member.safeParse(value), row.family.at, ctx);
   }
-  if (lane === 'update' && update === 'state_transition') {
-    // Only the tier protocol 15 added is checked; the rest of a transition stays unnarrowed.
-    const transition = body['transition'];
-    if (typeof transition !== 'object' || transition === null || Array.isArray(transition)) return;
-    carryIssues(
-      transitionControlTierSchema.safeParse(transition['controlTier']),
-      ['transition', 'controlTier'],
-      ctx,
-    );
-    return;
-  }
-  if (lane === 'update' && update === 'agent_facts') {
-    const parsed = agentFactsBodySchema.safeParse(body);
-    carryIssues(parsed, [], ctx);
-    if (!parsed.success) return;
-    const kind = parsed.data.fact.kind;
-    const schema = (FACT_SCHEMAS as Partial<Record<string, z.ZodType>>)[kind];
-    if (schema !== undefined) carryIssues(schema.safeParse(parsed.data.fact), ['fact'], ctx);
-    return;
-  }
-  if (lane === 'update' && update === 'agent_item') {
-    const parsed = agentItemBodySchema.safeParse(body);
-    carryIssues(parsed, [], ctx);
-    if (!parsed.success) return;
-    const schema = (ITEM_SCHEMAS as Partial<Record<string, z.ZodType>>)[parsed.data.item.kind];
-    if (schema !== undefined) carryIssues(schema.safeParse(parsed.data.item), ['item'], ctx);
-    const byteCount = agentItemBytes(body['item']);
-    if (byteCount > MAX_AGENT_ITEM_BYTES) {
+  const budget = row.budget === undefined ? undefined : BODY_BUDGETS[row.budget.check];
+  const budgeted = row.budget === undefined ? MISSING : valueAt(body, row.budget.at);
+  if (row.budget !== undefined && budget !== undefined && budgeted !== MISSING) {
+    const byteCount = agentItemBytes(budgeted);
+    if (byteCount > budget.bytes) {
       ctx.addIssue({
         code: 'custom',
-        message: `the item is ${byteCount} bytes as JSON, over the ${MAX_AGENT_ITEM_BYTES} an item takes`,
-        path: ['item'],
+        message: `${budget.what} is ${byteCount} bytes as JSON, over the ${budget.bytes} ${budget.takes}`,
+        path: [...row.budget.at],
       });
     }
-    return;
-  }
-  if (lane === 'delta' && update === 'agent_fragment') {
-    carryIssues(agentFragmentBodySchema.safeParse(body), [], ctx);
   }
 }
 
