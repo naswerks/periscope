@@ -339,6 +339,15 @@ const splitAtEquals = (word: string): string[] => (word.startsWith('-') ? [word]
  * a git invocation for the allowlist would refuse `rg git src` for naming git.
  */
 function residualRefusal(invocations: readonly Invocation[]): BoundaryRule | null {
+  for (const rule of residualRules(invocations)) return rule;
+  return null;
+}
+
+/**
+ * Every boundary rule the residual check finds, in the order it meets them: for each command it reads
+ * inside another's words, each rule that command fires. The first is the one `residualRefusal` answers.
+ */
+function* residualRules(invocations: readonly Invocation[]): Generator<BoundaryRule> {
   for (const invocation of invocations) {
     const words = wordsOf(invocation)
       .flatMap((word) => word.split(RESIDUAL_SPLIT))
@@ -352,13 +361,11 @@ function residualRefusal(invocations: readonly Invocation[]): BoundaryRule | nul
           const nested = normalised(
             invocationOf([...pieces.slice(k), ...rest].filter((word) => word !== '')),
           );
-          const rule = BOUNDARY_RULES.find((candidate) => candidate.fires(nested));
-          if (rule !== undefined) return rule;
+          for (const rule of BOUNDARY_RULES) if (rule.fires(nested)) yield rule;
         }
       }
     }
   }
-  return null;
 }
 
 /**
@@ -606,6 +613,42 @@ function classifyReading(parsed: ParsedCommand): Refusal | null {
   if (unnamed !== null) return refusal('shell-boundary-command', `${unnamed.name}: ${unnamed.detail}`);
 
   return null;
+}
+
+/**
+ * Every boundary rule that fires on one reading of a shell command, by name, each once, in the order the
+ * classifier meets them: over the same readings and the same reach as `classifyShellCommand`, but with no
+ * early return, so a command that fires two rules names both.
+ *
+ * It answers what fired, never whether the command runs: when the classifier refuses a command by a
+ * boundary rule, the first name here is that rule; when it finds nothing, this finds nothing. When the git
+ * allowlist refuses before a boundary the classifier would read later (in an unnamed program's text, or a
+ * command word an expansion supplies), that boundary is named here though the classifier's answer is the
+ * allowlist's.
+ */
+export function boundaryRulesOf(parsed: ParsedCommand): string[] {
+  const names: string[] = [];
+  const add = (rule: BoundaryRule): void => {
+    if (!names.includes(rule.name)) names.push(rule.name);
+  };
+  const readings = parsed.escapedReading === undefined ? [parsed] : [parsed, parsed.escapedReading];
+  const readingRules = (reading: ParsedCommand): void => {
+    for (const invocation of reach(reading.invocations)) {
+      for (const rule of BOUNDARY_RULES) if (rule.fires(invocation)) add(rule);
+    }
+    for (const rule of residualRules([
+      ...reading.invocations,
+      ...(reading.foreignHeredocBodies ?? []).map(asText),
+    ]))
+      add(rule);
+    for (const rule of residualRules((reading.unnamedProgramCommands ?? []).map(asText))) add(rule);
+  };
+  for (const reading of readings) readingRules(reading);
+  const expanded = readings.flatMap((reading) =>
+    (reading.expandedCommands ?? []).map((command) => invocationOf([command.program, ...command.words])),
+  );
+  if (expanded.length > 0) readingRules({ invocations: expanded, scannable: '', hasInterpreter: false });
+  return names;
 }
 
 /** A text read by the residual check as the words of one invocation with no program. */

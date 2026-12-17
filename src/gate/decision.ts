@@ -48,6 +48,15 @@ export const SHELL_DIALECTS = ['posix', 'powershell', 'cmd'] as const;
 
 export type ShellDialect = (typeof SHELL_DIALECTS)[number];
 
+/**
+ * One boundary rule the host's own gate found in a shell call, and the reading of the command it fired
+ * under. `rule` is the rule's name as a refusal's detail opens with it (`git-push`, `gh-pr-merge`, …).
+ */
+export interface LocalFinding {
+  readonly rule: string;
+  readonly reading: ShellDialect;
+}
+
 /** What a decider is asked about. Everything the hook knows, in this package's own terms. */
 export interface DecisionRequest {
   readonly toolName: string;

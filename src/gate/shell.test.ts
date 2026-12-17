@@ -10,7 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { classifyShellCommand } from './shell.js';
+import { boundaryRulesOf, classifyShellCommand } from './shell.js';
 import { parseCommand } from './command.js';
 
 const refusalFor = (command: string): { reason: string; detail: string } | null => {
@@ -1216,4 +1216,16 @@ test('regression: a shim is its program to the heredoc and message separation, s
     /^git-push:/,
     'a body a shell runs stays a command',
   );
+});
+
+test('every boundary rule a command fires is named, not only the first', () => {
+  assert.deepEqual(boundaryRulesOf(parseCommand('git reset --hard HEAD~1 && git push origin main')), [
+    'git-reset-hard',
+    'git-push',
+  ]);
+  assert.deepEqual(boundaryRulesOf(parseCommand('ssh build-host "git push origin main" && gh pr merge 5')), [
+    'gh-pr-merge',
+    'git-push',
+  ]);
+  assert.deepEqual(boundaryRulesOf(parseCommand('git status && git log --oneline')), []);
 });

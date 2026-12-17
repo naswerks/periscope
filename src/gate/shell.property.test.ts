@@ -14,7 +14,8 @@ import * as fc from 'fast-check';
 import { propertyRuns } from '../test-support/property.js';
 
 import { INTERPRETER_NAMES, parseCommand, stripComments, stripPosixComments } from './command.js';
-import { classifyShellCommand } from './shell.js';
+import { boundaryRulesOf, classifyShellCommand } from './shell.js';
+import { SHELL_DIALECTS } from './decision.js';
 
 const RUNS = propertyRuns();
 
@@ -571,5 +572,26 @@ test('control: the generator produces commands the classifier both refuses and a
   assert.ok(
     endsOpenInBothReadings('a\\ #b') && !endsOpenInBothReadings("a\\ # it's"),
     'the escaped reading keeps its quote',
+  );
+});
+
+test('every boundary rule is named: none where the classifier finds nothing, its own rule first where it answers by one, and some refusal wherever one is named', () => {
+  fc.assert(
+    fc.property(
+      fc.oneof(commandArb, compoundArb, heredocArb, anyTextArb),
+      fc.constantFrom(...SHELL_DIALECTS),
+      (command, reading) => {
+        const parsed = parseCommand(command, reading);
+        const found = classifyShellCommand(command, parsed);
+        const rules = boundaryRulesOf(parsed);
+        if (found === null) assert.deepEqual(rules, [], `${reading}: ${JSON.stringify(command)}`);
+        if (found?.reason === 'shell-boundary-command') {
+          assert.equal(rules[0], found.detail.slice(0, found.detail.indexOf(':')), JSON.stringify(command));
+        }
+        if (rules.length > 0) assert.notEqual(found, null, `${reading}: ${JSON.stringify(command)}`);
+        assert.equal(new Set(rules).size, rules.length, 'each rule once');
+      },
+    ),
+    RUNS,
   );
 });

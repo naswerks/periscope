@@ -21,8 +21,10 @@ import {
   COPILOT_TOOL_FAMILIES,
   PI_TOOL_FAMILIES,
   QWEN_TOOL_FAMILIES,
+  localFindingsOf,
   localGate,
 } from './local.js';
+import type { LocalGate } from './local.js';
 
 const WORKSPACE = 'C:/repo';
 const CREDENTIALS = 'C:/Users/agent/.claude';
@@ -687,4 +689,68 @@ test("regression: every path field a write or read tool's input carries is check
     copilot(request({ toolName: 'create', toolInput: { file_text: 'x' } }))?.reason,
     'path-input-missing',
   );
+});
+
+// ---------------------------------------------------------------------------
+// What the gate found: every boundary rule, over the gate's own readings
+// ---------------------------------------------------------------------------
+
+const dialectGate = localGate({
+  workspaceRoot: WORKSPACE,
+  resolve: fakeResolve,
+  protectedPaths: [CREDENTIALS],
+  readsShellDialect: true,
+});
+
+test('every boundary rule a command fires is found, in the order the classifier meets them', () => {
+  const call = request({ toolInput: { command: 'git reset --hard HEAD~1 && git push origin main' } });
+  assert.deepEqual(localFindingsOf(gate, call), [
+    { rule: 'git-reset-hard', reading: 'posix' },
+    { rule: 'git-push', reading: 'posix' },
+  ]);
+  assert.match(gate(call)?.detail ?? '', /^git-reset-hard:/, 'the first is the rule the gate answers by');
+});
+
+test('a gate reading POSIX alone finds under POSIX alone, whatever grammar the call names', () => {
+  const call = request({
+    toolName: 'PowerShell',
+    shellDialect: 'powershell',
+    toolInput: { command: 'git push origin main' },
+  });
+  assert.deepEqual(localFindingsOf(gate, call), [{ rule: 'git-push', reading: 'posix' }]);
+});
+
+test("a gate that reads the call's grammar finds under POSIX and that grammar, POSIX first", () => {
+  const call = request({
+    toolName: 'PowerShell',
+    shellDialect: 'powershell',
+    toolInput: { command: 'git push origin main' },
+  });
+  assert.deepEqual(localFindingsOf(dialectGate, call), [
+    { rule: 'git-push', reading: 'posix' },
+    { rule: 'git-push', reading: 'powershell' },
+  ]);
+  const cmd = request({ shellDialect: 'cmd', toolInput: { command: 'gh pr merge 5' } });
+  assert.deepEqual(localFindingsOf(dialectGate, cmd), [
+    { rule: 'gh-pr-merge', reading: 'posix' },
+    { rule: 'gh-pr-merge', reading: 'cmd' },
+  ]);
+});
+
+test('a command no rule fires on, a call that runs no command, and a tool with no shell find nothing', () => {
+  assert.deepEqual(localFindingsOf(gate, request()), []);
+  assert.deepEqual(localFindingsOf(gate, request({ toolInput: {} })), []);
+  assert.deepEqual(
+    localFindingsOf(gate, request({ toolName: 'Read', toolInput: { file_path: 'a.txt' } })),
+    [],
+  );
+});
+
+test("control: an embedder's own gate, and no gate, find nothing, even when the call fires a rule", () => {
+  const call = request({ toolInput: { command: 'git push origin main' } });
+  const embedders: LocalGate = (asked) => gate(asked);
+  assert.notEqual(embedders(call), null, 'the embedder refuses it');
+  assert.deepEqual(localFindingsOf(embedders, call), [], 'and the package cannot say by which readings');
+  assert.deepEqual(localFindingsOf(undefined, call), []);
+  assert.notDeepEqual(localFindingsOf(gate, call), [], "the package's own gate, the same call: found");
 });
