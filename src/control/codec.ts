@@ -84,6 +84,66 @@ function utf8ByteLength(text: string): number {
   return UTF8.encode(text).length;
 }
 
+/**
+ * Every check this codec makes that its schemas cannot carry, by id, each with what it checks. The
+ * published schema (`contracts/wire-schema.json`) lists them under `checks`, so a consumer reading it
+ * knows what it must check by hand. Each is made where `uncarried` marks it, and the export refuses a
+ * listed check no mark names, and a custom schema check no mark names.
+ */
+export const UNCARRIED_CHECKS = {
+  'frame-bytes':
+    'A frame is at most MAX_FRAME_BYTES bytes as UTF-8, read or written; a longer one is refused frame-too-large.',
+  'frame-json': 'A frame read is JSON text; text that does not parse is refused frame-not-json.',
+  'frame-serializable': 'A frame written serialises as JSON; one that does not is refused frame-malformed.',
+  'body-dispatch':
+    'A session_update or session_delta body is checked by its update and lane against the schema its dispatch row names, then the kind schema that row selects, then the byte budget it names.',
+  'agent-item-bytes': "An agent_item body's item is at most MAX_AGENT_ITEM_BYTES bytes as JSON.",
+  'additional-repositories-unique': "session_new's additionalRepositories names no repository twice.",
+  'agent-catalog-bytes':
+    "A hello's configuration.agent is at most MAX_AGENT_CATALOG_BYTES bytes as JSON; the host holds it to that before it sends one.",
+  'agents-list-bytes':
+    "A hello's configuration.agents is at most MAX_AGENT_CATALOG_BYTES bytes as JSON; the host holds it to that before it sends one.",
+  'endpoints-list-bytes':
+    "A hello's configuration.endpoints is at most MAX_ENDPOINT_CATALOG_BYTES bytes as JSON; the host holds it to that before it sends one.",
+  'outbound-refusal-reason':
+    'A frame written carries only the refusal reasons this build declares; a frame read may carry any.',
+  'outbound-fact-word':
+    'A frame written carries only the fact-layer words this build declares; a frame read may carry any.',
+  'outbound-item-word':
+    "A frame written carries only the item stream's words this build declares; a frame read may carry any.",
+  'outbound-tier-level':
+    'A frame or hello written carries only the control tier levels this build declares; one read may carry any.',
+  'outbound-wire-api':
+    "A frame or hello written carries only the endpoints' wire APIs this build declares; one read may carry any.",
+  'outbound-skill-word':
+    "A frame written carries only the runtimes' skill words this build declares; a frame read may carry any.",
+} as const satisfies Readonly<Record<string, string>>;
+
+/** The id of one check this codec makes that its schemas cannot carry. */
+export type UncarriedCheck = keyof typeof UNCARRIED_CHECKS;
+
+/** The custom schema checks `uncarried` has marked, each with its id. */
+const MARKED = new WeakMap<object, UncarriedCheck>();
+
+/**
+ * Marks a check this codec makes that its schemas cannot carry, where it is made, and returns what it
+ * was handed: a schema, whose custom checks are then known by `id`, or the value the check reads.
+ */
+function uncarried<T>(id: UncarriedCheck, checked: T): T {
+  const checks = (checked as unknown as { _zod?: { def?: { checks?: readonly object[] } } } | null)?._zod?.def
+    ?.checks;
+  for (const check of checks ?? []) {
+    const kind = (check as { _zod?: { def?: { check?: string } } })._zod?.def?.check;
+    if (kind === 'custom' && !MARKED.has(check)) MARKED.set(check, id);
+  }
+  return checked;
+}
+
+/** The id a custom schema check was marked with, or null when no mark names it. */
+export function uncarriedCheckOf(check: object): UncarriedCheck | null {
+  return MARKED.get(check) ?? null;
+}
+
 const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
   z.union([
     z.string(),
@@ -596,7 +656,11 @@ export const BODY_DISPATCH: readonly BodyDispatchRow[] = [
 
 /** The byte budgets a dispatch row can name, by the id the codec's list of its checks gives each. */
 const BODY_BUDGETS: Readonly<Record<string, { bytes: number; what: string; takes: string }>> = {
-  'agent-item-bytes': { bytes: MAX_AGENT_ITEM_BYTES, what: 'the item', takes: 'an item takes' },
+  'agent-item-bytes': uncarried('agent-item-bytes', {
+    bytes: MAX_AGENT_ITEM_BYTES,
+    what: 'the item',
+    takes: 'an item takes',
+  }),
 };
 
 /** The value at `path` under `value`, or `MISSING` when a step on the way is not an object. */
@@ -643,8 +707,14 @@ function checkBody(body: JsonObject, lane: 'update' | 'delta', ctx: BodyCheckCon
   }
 }
 
-const sessionUpdateBodySchema = jsonObjectSchema.superRefine((body, ctx) => checkBody(body, 'update', ctx));
-const sessionDeltaBodySchema = jsonObjectSchema.superRefine((body, ctx) => checkBody(body, 'delta', ctx));
+const sessionUpdateBodySchema = uncarried(
+  'body-dispatch',
+  jsonObjectSchema.superRefine((body, ctx) => checkBody(body, 'update', ctx)),
+);
+const sessionDeltaBodySchema = uncarried(
+  'body-dispatch',
+  jsonObjectSchema.superRefine((body, ctx) => checkBody(body, 'delta', ctx)),
+);
 
 // `looseObject` throughout: unknown keys are carried, not stripped and not fatal.
 /** The members of one release ask, shared by the single kind and the bulk entries. */
@@ -751,12 +821,15 @@ const sessionPayloadSchema = z.discriminatedUnion('kind', [
     // Protocol 19, and optional: a controller one release behind omits it. Each is a repository's
     // name; whether this host serves it is the host's question, answered `repository-unknown`. A
     // name given twice would ask for one worktree twice, so the list is refused whole.
-    additionalRepositories: z
-      .array(z.string().min(1).max(MAX_REPOSITORY_NAME_LENGTH))
-      .max(MAX_REPOSITORIES)
-      .refine((names) => new Set(names).size === names.length, {
-        message: 'additionalRepositories names a repository twice',
-      })
+    additionalRepositories: uncarried(
+      'additional-repositories-unique',
+      z
+        .array(z.string().min(1).max(MAX_REPOSITORY_NAME_LENGTH))
+        .max(MAX_REPOSITORIES)
+        .refine((names) => new Set(names).size === names.length, {
+          message: 'additionalRepositories names a repository twice',
+        }),
+    )
       .nullable()
       .optional(),
   }),
@@ -1044,6 +1117,21 @@ const frameSchema = z.discriminatedUnion('frame', [
 ]);
 
 /**
+ * The schemas the published wire schema names, by the name it gives each: the frame as `decode` reads
+ * it, the JSON value it nests (named, so its recursion has a stable name), the hello's host schemas,
+ * and every schema a body's dispatch row can select.
+ */
+export const WIRE_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
+  frame: frameSchema,
+  jsonValue: jsonValueSchema,
+  hostConfiguration: hostConfigurationSchema,
+  hostAgent: hostAgentSchema,
+  hostAgentEntry: hostAgentEntrySchema,
+  hostEndpoint: hostEndpointSchema,
+  ...BODY_SCHEMAS,
+};
+
+/**
  * A frame to a wire string.
  *
  * Refuses a frame that does not match the shape `decode` accepts, with the same per-kind schema, so
@@ -1057,7 +1145,7 @@ export function encode(frame: Frame): Result<string> {
   // `RefusalReason`, which is a compile-time guarantee a single `as` defeats. This is the one
   // place a frame becomes bytes, so checking here makes "nothing this host emits carries an
   // undeclared reason" true by construction. Two mechanisms, one invariant.
-  const undeclared = undeclaredRefusalReason(frame);
+  const undeclared = uncarried('outbound-refusal-reason', undeclaredRefusalReason(frame));
   if (undeclared !== null) {
     return refuse(
       'frame-malformed',
@@ -1071,11 +1159,11 @@ export function encode(frame: Frame): Result<string> {
   // the endpoints' wire APIs and the runtimes' skill words: a newer peer's word is read on the way in,
   // and this host may send only the words it declares.
   const undeclaredWord =
-    undeclaredFactWord(frame) ??
-    undeclaredItemWord(frame) ??
-    undeclaredTierLevel(frame) ??
-    undeclaredWireApi(frame) ??
-    undeclaredSkillWord(frame);
+    uncarried('outbound-fact-word', undeclaredFactWord(frame)) ??
+    uncarried('outbound-item-word', undeclaredItemWord(frame)) ??
+    uncarried('outbound-tier-level', undeclaredTierLevel(frame)) ??
+    uncarried('outbound-wire-api', undeclaredWireApi(frame)) ??
+    uncarried('outbound-skill-word', undeclaredSkillWord(frame));
   if (undeclaredWord !== null) {
     return refuse(
       'frame-malformed',
@@ -1094,13 +1182,13 @@ export function encode(frame: Frame): Result<string> {
 
   let text: string;
   try {
-    text = JSON.stringify(frame);
+    text = uncarried('frame-serializable', JSON.stringify(frame));
   } catch (error) {
     return refuse('frame-malformed', `frame is not serializable: ${describe(error)}`);
   }
 
   const byteCount = utf8ByteLength(text);
-  if (byteCount > MAX_FRAME_BYTES) {
+  if (uncarried('frame-bytes', byteCount > MAX_FRAME_BYTES)) {
     return refuse(
       'frame-too-large',
       `frame is ${byteCount} bytes, over the ${MAX_FRAME_BYTES} limit — bulk content does not ride ` +
@@ -1114,7 +1202,7 @@ export function encode(frame: Frame): Result<string> {
 /** A wire string to a frame. Never throws: every failure path returns a named refusal. */
 export function decode(raw: string): Result<Frame> {
   const byteCount = utf8ByteLength(raw);
-  if (byteCount > MAX_FRAME_BYTES) {
+  if (uncarried('frame-bytes', byteCount > MAX_FRAME_BYTES)) {
     return refuse(
       'frame-too-large',
       `received ${byteCount} bytes, over the ${MAX_FRAME_BYTES} limit — bulk content does not ride ` +
@@ -1124,7 +1212,7 @@ export function decode(raw: string): Result<Frame> {
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = uncarried('frame-json', JSON.parse(raw));
   } catch (error) {
     return refuse('frame-not-json', `not JSON: ${describe(error)}`);
   }
@@ -1146,7 +1234,7 @@ export function hostAgentProblem(agent: HostAgent): string | null {
   const shape = hostAgentSchema.safeParse(agent);
   if (!shape.success) return shape.error.issues.map(describeIssue).join('; ');
   const byteCount = utf8ByteLength(JSON.stringify(agent));
-  if (byteCount > MAX_AGENT_CATALOG_BYTES) {
+  if (uncarried('agent-catalog-bytes', byteCount > MAX_AGENT_CATALOG_BYTES)) {
     return `the catalog is ${byteCount} bytes as JSON, over the ${MAX_AGENT_CATALOG_BYTES} a hello gives it`;
   }
   return null;
@@ -1160,11 +1248,11 @@ export function hostAgentProblem(agent: HostAgent): string | null {
 export function hostAgentsProblem(agents: readonly HostAgentEntry[]): string | null {
   const shape = hostAgentsSchema.safeParse(agents);
   if (!shape.success) return shape.error.issues.map(describeIssue).join('; ');
-  const undeclared = undeclaredEntryLevel(agents);
+  const undeclared = uncarried('outbound-tier-level', undeclaredEntryLevel(agents));
   if (undeclared !== null)
     return `${undeclared.member} "${undeclared.value}" is not a level this host declares`;
   const byteCount = utf8ByteLength(JSON.stringify(agents));
-  if (byteCount > MAX_AGENT_CATALOG_BYTES) {
+  if (uncarried('agents-list-bytes', byteCount > MAX_AGENT_CATALOG_BYTES)) {
     return `the runtimes list is ${byteCount} bytes as JSON, over the ${MAX_AGENT_CATALOG_BYTES} a hello gives it`;
   }
   return null;
@@ -1178,11 +1266,11 @@ export function hostAgentsProblem(agents: readonly HostAgentEntry[]): string | n
 export function hostEndpointsProblem(endpoints: readonly HostEndpoint[]): string | null {
   const shape = hostEndpointsSchema.safeParse(endpoints);
   if (!shape.success) return shape.error.issues.map(describeIssue).join('; ');
-  const undeclared = undeclaredEndpointApi(endpoints);
+  const undeclared = uncarried('outbound-wire-api', undeclaredEndpointApi(endpoints));
   if (undeclared !== null)
     return `${undeclared.member} "${undeclared.value}" is not a wire API this host declares`;
   const byteCount = utf8ByteLength(JSON.stringify(endpoints));
-  if (byteCount > MAX_ENDPOINT_CATALOG_BYTES) {
+  if (uncarried('endpoints-list-bytes', byteCount > MAX_ENDPOINT_CATALOG_BYTES)) {
     return `the endpoints list is ${byteCount} bytes as JSON, over the ${MAX_ENDPOINT_CATALOG_BYTES} a hello gives it`;
   }
   return null;

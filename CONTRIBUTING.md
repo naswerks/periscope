@@ -84,6 +84,53 @@ When a change is intended, regenerate and review the diff:
 npm run contracts:update
 ```
 
+### The wire schema
+
+`contracts/wire-schema.json` is the codec's schemas as JSON Schema (draft 2020-12), rendered by zod's
+`toJSONSchema` on the input side: what `decode` accepts, not what `encode` writes. `src/control/wire-schema.ts`
+renders it and `src/pins/wire-schema.test.ts` renders it again on every run and compares. The file is an
+envelope of four keys:
+
+- `protocolVersion`: the protocol the schema is of.
+- `schemas`: every schema by name. `frame` is a whole frame. `jsonValue` is the JSON value a body nests.
+  `hostConfiguration`, `hostAgent`, `hostAgentEntry` and `hostEndpoint` are the hello's. The five a body's
+  dispatch selects are `agentMessageRuntime`, `transitionControlTier`, `agentFactsBody`, `agentItemBody`
+  and `agentFragmentBody`, and one per fact and item kind is `fact.<kind>` and `item.<kind>`. A schema names
+  another by `$ref` to its bare name.
+- `dispatch`: the table `checkBody` reads, one row per body `update`. The schema cannot say it, because a
+  body is checked inside a refinement the render drops. Each row has:
+  - `update`, the body's `update`;
+  - `lane`: `update`, `delta` or `either`, the frame kind it is checked on (`session_update`, `session_delta`);
+  - `schema`, the name in `schemas` the value at `at` is checked against;
+  - `at`, the path to that value from the body, empty for the body itself; a step that is not an object
+    leaves the value unchecked;
+  - `family`, when present: once `schema` passes, the value at `family.by` names a kind, and the value at
+    `family.at` is checked against `<family.prefix>.<kind>` when `schemas` has it;
+  - `budget`, when present: once `schema` passes, the value at `budget.at` is held to the byte budget of the
+    check `budget.check` names.
+
+  A body whose `update` no row names is any JSON object.
+
+- `checks`: every check the codec makes that no schema carries, each an `id` and a line saying what it checks.
+  A consumer makes these by hand. `codec.ts` marks each where it is made (`uncarried('<id>', …)`), and the
+  render is refused while a listed check is marked nowhere, a mark is not listed, or a custom zod check
+  (`.refine`, `.superRefine`) carries no mark. A check written in plain code with no mark is the one shape
+  this cannot see, so a new one is marked and listed in the change that adds it.
+
+The keywords the schema uses, and no others: `$ref`, `$schema`, `additionalProperties`, `anyOf`, `const`,
+`default`, `exclusiveMinimum`, `items`, `maxItems`, `maxLength`, `maximum`, `minItems`, `minLength`,
+`minimum`, `oneOf`, `properties`, `propertyNames`, `required`, `type`.
+
+The pin holds the schema to this list both ways, so a zod upgrade that renders differently is a change
+somebody reads. How each reads here:
+
+- `type` is one word, or a word and `"null"` for a nullable member.
+- `additionalProperties` is `{}` (open, every object is) or a schema.
+- `default` is only ever `null`, on a member a peer may omit and that reads as null.
+- `minLength` and `maxLength` count code points, as zod does.
+- Every decode-ok vector is validated against `frame` by a second validator (ajv, a development dependency
+  of the pin alone).
+
 ## Mutation testing
 
 `npm run test:mutation` runs Stryker over the codec, sequence, queue, backoff, command parser,

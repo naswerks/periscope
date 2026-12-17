@@ -6,6 +6,14 @@ for no wire or API change, minor for a protocol bump (the previous version stays
 minor), an agent SDK pin bump or an additive API, major for a wire change outside the window or a
 removed export. The package version and the wire protocol version are separate numbers.
 
+## [Unreleased]
+
+- Added: `contracts/wire-schema.json`, shipped in the package. It holds the codec's schemas as JSON Schema
+  (draft 2020-12, the input side: what `decode` accepts), each body schema by name, the dispatch a session
+  body is checked by, and the list of checks no schema carries. A consumer in another language reads it in
+  place of `codec.ts`. `CONTRIBUTING.md` § Contracts describes its keys and the keywords it uses; a pin
+  renders it again on every run.
+
 ## [1.12.2] - 2026-12-16
 
 Protocol 20, the window `[19, 20]`, as in 1.12.1: no wire member, payload kind or reason is added or
