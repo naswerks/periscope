@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
- * Accept the current wire vectors, public API and replayed facts as the contracts baseline.
+ * Accept the current wire vectors, wire schema, gate cases, decision requests, public API and replayed facts
+ * as the contracts baseline.
  *
  *   npm run contracts:update
  *
- * Builds, then runs the two contract pins and the fact replay with `PERISCOPE_UPDATE_CONTRACTS=1`,
- * under which each rewrites its files (`contracts/wire-vectors/*.json`, `contracts/public-api.txt`,
- * `src/test-support/fixtures/*.facts.jsonl`) before checking them. They print what they changed;
- * this script prints which of those files actually moved, and exits with the child's code so an
- * authoring error still fails.
+ * Builds, then runs the contract pins and the fact replay with `PERISCOPE_UPDATE_CONTRACTS=1`, under
+ * which each rewrites its files (`contracts/wire-vectors/*.json`, `contracts/wire-schema.json`,
+ * `contracts/gate-vectors/*.json`, `contracts/decision-requests/*.json`, `contracts/public-api.txt`,
+ * `src/test-support/fixtures/*.facts.jsonl`) before checking them. They print what they changed; this script prints which of those files actually
+ * moved, and exits with the child's code so an authoring error still fails.
  *
  * Read the diff before committing it. That is the whole point of a baseline.
  */
@@ -21,7 +22,14 @@ const root = new URL('../', import.meta.url);
 const rootPath = fileURLToPath(root);
 const at = (relative) => fileURLToPath(new URL(relative, root));
 
-const TRACKED = ['contracts/public-api.txt', 'contracts/wire-vectors', 'src/test-support/fixtures'];
+const TRACKED = [
+  'contracts/public-api.txt',
+  'contracts/wire-vectors',
+  'contracts/wire-schema.json',
+  'contracts/gate-vectors',
+  'contracts/decision-requests',
+  'src/test-support/fixtures',
+];
 
 /** `path -> sha256` for every tracked file, so a rewrite that changed nothing is reported as such. */
 function fingerprint() {
@@ -74,6 +82,9 @@ const status = run(
   [
     '--test',
     at('dist/pins/wire-vectors.test.js'),
+    at('dist/pins/wire-schema.test.js'),
+    at('dist/pins/gate-vectors.test.js'),
+    at('dist/pins/decision-requests.test.js'),
     at('dist/pins/public-api.test.js'),
     at('dist/host/fact-replay.test.js'),
     at('dist/host/claude-wire-replay.test.js'),

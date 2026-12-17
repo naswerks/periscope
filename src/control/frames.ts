@@ -36,7 +36,7 @@ import type { ControlTier, SessionTransition } from '../state/model.js';
  * Every bump re-approves `contracts/wire-vectors/` (`npm run contracts:update`) and regenerates
  * any consumer's readers.
  */
-export const PROTOCOL_VERSION = 20;
+export const PROTOCOL_VERSION = 21;
 
 /**
  * The oldest protocol version this build still speaks. A hello advertises the window
@@ -46,18 +46,30 @@ export const PROTOCOL_VERSION = 20;
  * with no range does not decode, so a version older than the first negotiated one cannot be inside
  * the window.
  *
- * Version 20 adds, every member optional: `parentId` on a conversation item, the call that spawned the
- * agent whose turn the item is from (an item of the session's own thread names none); and on each entry of a
- * `tasks` fact, the spawning call (`toolUseId`), the task's own summary, its usage and the file its
- * output is written to. A sub-agent's items are composed only on a link at 20 or above: a controller
- * at 19 cannot tell them from the session's own, so it is sent none, as version 19 sent none. A
- * version-19 controller is still spoken to: what it sends decodes here unchanged, and what it receives
- * decodes on its side, each new member carried as an unknown key. The narrowing of
- * `session_new.request.env` that version 14 made (a key a controller places in the spawn environment
- * must be one this host's operator declared, above the floor) holds at every version this host
- * negotiates.
+ * Version 21 adds, every member optional: on each runtime entry of a hello, `rewritesInput` and
+ * `setterTiming`, what the runtime's gate holds; and on the decision request, `localFindings`, every
+ * boundary rule the host's own gate found in a shell call it asks about, each with the reading of the
+ * command it fired under. A finding is what the host saw and changes nothing it does: the call is asked
+ * about exactly as before, and the answer is the decider's. A version-20 controller is still spoken to:
+ * what it sends decodes here unchanged, and what it receives decodes on its side, each new member
+ * carried as an unknown key. The decision request is not negotiated, so a controller at any version is
+ * sent `localFindings` and reads it as an unknown member. The narrowing of `session_new.request.env`
+ * that version 14 made (a key a controller places in the spawn environment must be one this host's
+ * operator declared, above the floor) holds at every version this host negotiates.
  */
-export const PROTOCOL_VERSION_MIN = 19;
+export const PROTOCOL_VERSION_MIN = 20;
+
+/**
+ * The protocol each member arrived in, for every member newer than the window's floor, by the type that
+ * carries it and its own name. A peer at the floor omits each one. A member the floor already has is no
+ * longer listed: every peer in the window carries it. `docs/protocol.md` marks each with "From vN", and a
+ * pin holds the marks to this table.
+ */
+export const MEMBER_FIRST_PROTOCOL: Readonly<Record<string, number>> = {
+  'DecisionRequest.localFindings': 21,
+  'HostAgentEntry.rewritesInput': 21,
+  'HostAgentEntry.setterTiming': 21,
+};
 
 /** The versions a peer speaks, inclusive at both ends. */
 export interface ProtocolRange {
@@ -2434,6 +2446,11 @@ export interface HostAgentVocabularies {
  * drives it through, null when there is none. `available: false` names a configured runtime that
  * cannot run now, with `unavailableReason` saying why; a `session_new` naming it is refused
  * `runtime-unavailable`. `controlTier` is the tier a session on it starts at.
+ *
+ * `rewritesInput` and `setterTiming` (protocol 21, each optional) are what the runtime's gate holds: whether
+ * an allow that rewrites a call's input is run with the rewritten input, or refused because the runtime
+ * can only run a call as asked; and when a model, mode, effort or thinking change applies. Absent from a host
+ * one release behind.
  */
 export interface HostAgentEntry {
   readonly runtime: string;
@@ -2444,6 +2461,27 @@ export interface HostAgentEntry {
   readonly controlTier: ControlTier;
   readonly available: boolean;
   readonly unavailableReason: string | null;
+  readonly rewritesInput?: boolean;
+  readonly setterTiming?: SetterTiming;
+}
+
+/**
+ * When a change to a running session's model, permission mode, effort or thinking applies (protocol 21).
+ * `now`: from the runtime's next model call, a turn already running included. `next-turn`: from the
+ * session's next turn; a turn already running is not promised it. A runtime's own word is in its
+ * adapter's header, and a hello from a newer host may carry a word this one does not declare.
+ */
+export const SETTER_TIMINGS = ['now', 'next-turn'] as const;
+
+export type SetterTiming = (typeof SETTER_TIMINGS)[number];
+
+/**
+ * What a runtime's gate holds, stated once beside it: the gate's own option reads `rewritesInput`, and the
+ * hello's entry for the runtime carries both, so the two cannot disagree.
+ */
+export interface AgentGateFacts {
+  readonly rewritesInput: boolean;
+  readonly setterTiming: SetterTiming;
 }
 
 /**

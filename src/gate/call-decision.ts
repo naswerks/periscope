@@ -12,11 +12,12 @@
  */
 import type { Refusal } from '../core/refusal.js';
 import { refusal } from '../core/refusal.js';
-import type { Decider, DecisionRequest } from './decision.js';
-import { readDecision } from './decision.js';
+import type { Decider, DecisionRequest, LocalFinding } from './decision.js';
+import { MAX_LOCAL_FINDINGS, readDecision } from './decision.js';
 import type { GateOutcome, TerminalOutcome } from './outcome.js';
 import { EscalationUnavailable } from './escalate.js';
 import type { LocalGate } from './local.js';
+import { localFindingsOf } from './local.js';
 
 /** Decides one call. Null is a call whose input could not be read, which is refused. Never rejects. */
 export type CallDecision = (request: DecisionRequest | null, signal: AbortSignal) => Promise<TerminalOutcome>;
@@ -58,7 +59,10 @@ export function createCallDecision(options: CallDecisionOptions): CallDecision {
     }
   };
 
-  return async (request, signal) => {
+  return async (handed, signal) => {
+    // What the host's own gate found is the host's to say: a member of that name the request arrived with
+    // is dropped here, before the gate, the decider or an outcome sees it.
+    const request = handed === null ? null : withoutLocalFindings(handed);
     // The hold flag lives here, outside the decision, so the recovery below can tell the truth about
     // whether a hold entry was opened. A hardcoded `held: false` in the catch would leave any opened
     // entry with no close — the invariant would hold while the trace showed a session eternally
@@ -159,6 +163,10 @@ async function decide(
   // reached the deadline below refuses it. Every other local refusal (the jail, the credential set,
   // an unrecognised git verb) stays local and immediate.
 
+  // A boundary shape is asked about with every rule the gate found in it, as observation: the call is
+  // asked about as it would be without them, and what the decider answers is the answer.
+  const asked = localRefusal === null ? request : withLocalFindings(request, findingsOf(localGate, request));
+
   // Both timers are armed inside the try whose finally disarms them. Between arming and the
   // `finally` there is no window a throw can cross with a timer left live — that is a structural
   // property of this block, not an audit of what happens to be between the lines.
@@ -167,7 +175,7 @@ async function decide(
   let abortListener: (() => void) | undefined;
 
   try {
-    const answer = (async (): Promise<unknown> => ask(request, signal))();
+    const answer = (async (): Promise<unknown> => ask(asked, signal))();
     // The promise is consumed by the race below; this keeps a rejection from being unhandled in the
     // window before the race attaches, which node reports as a process-level warning.
     answer.catch(() => undefined);
@@ -297,6 +305,30 @@ function askLocalGate(localGate: LocalGate | undefined, request: DecisionRequest
       'permission-decision-unavailable',
       `the host's own gate failed while deciding ${request.toolName}, so the call is refused rather than escalated: ${String(error)}`,
     );
+  }
+}
+
+/** The request with no `localFindings` member, whatever it arrived with. */
+function withoutLocalFindings(request: DecisionRequest): DecisionRequest {
+  if (!('localFindings' in request)) return request;
+  const { localFindings: _dropped, ...rest } = request;
+  return rest;
+}
+
+/** The request the decider is asked with: the findings beside it when there are any, else as it was. */
+function withLocalFindings(request: DecisionRequest, findings: readonly LocalFinding[]): DecisionRequest {
+  return findings.length === 0 ? request : { ...request, localFindings: findings };
+}
+
+/**
+ * What the host's own gate found in the call. Observation never decides anything, so a failure to
+ * observe is no findings, never a refusal: the gate's own answer was given already.
+ */
+function findingsOf(localGate: LocalGate | undefined, request: DecisionRequest): readonly LocalFinding[] {
+  try {
+    return localFindingsOf(localGate, request).slice(0, MAX_LOCAL_FINDINGS);
+  } catch {
+    return [];
   }
 }
 

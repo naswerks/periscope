@@ -1914,6 +1914,27 @@ const AUTHORED = {
         protocolRange: { min: PROTOCOL_VERSION_MIN, max: PROTOCOL_VERSION },
       }),
     },
+    // The twin of `link_hello.agents` at protocol 21: each runtime entry states what its gate holds.
+    {
+      name: 'link_hello.agents-gate-facts',
+      frame: control({
+        kind: 'link_hello',
+        protocolVersion: PROTOCOL_VERSION,
+        hostId: 'host-1',
+        capabilities: [],
+        cursors: [],
+        configuration: {
+          ...unsetHostConfiguration(),
+          agent: AGENT,
+          agents: [
+            { ...CLAUDE_ENTRY, rewritesInput: true, setterTiming: 'next-turn' },
+            { ...CODEX_ENTRY, rewritesInput: false, setterTiming: 'next-turn' },
+          ],
+        },
+        pendingRestart: [],
+        protocolRange: { min: PROTOCOL_VERSION_MIN, max: PROTOCOL_VERSION },
+      }),
+    },
     {
       name: 'link_hello.agents',
       frame: control({
@@ -2327,6 +2348,29 @@ const AUTHORED_MALFORMED: readonly AuthoredMalformed[] = [
     reason: 'frame-malformed',
   },
   {
+    name: 'refused.encode.undeclared-setter-timing',
+    frame: control({
+      kind: 'link_hello',
+      protocolVersion: PROTOCOL_VERSION,
+      hostId: 'host-1',
+      capabilities: [],
+      cursors: [],
+      configuration: {
+        ...unsetHostConfiguration(),
+        agents: [
+          {
+            ...CLAUDE_ENTRY,
+            rewritesInput: true,
+            setterTiming: 'a-timing-this-host-does-not-declare' as 'now',
+          },
+        ],
+      },
+      pendingRestart: [],
+      protocolRange: { min: PROTOCOL_VERSION_MIN, max: PROTOCOL_VERSION },
+    }),
+    reason: 'frame-malformed',
+  },
+  {
     name: 'refused.encode.undeclared-wire-api',
     frame: control({
       kind: 'link_hello',
@@ -2662,6 +2706,38 @@ const AUTHORED_WIRES: readonly AuthoredWire[] = [
     controlWire({ kind: 'link_ping', nonce: 'nonce-1', futureField: 'from a newer peer' }),
   ),
 
+  // Tolerances: a lone surrogate, which `JSON.stringify` writes as a `\u` escape and `JSON.parse` reads
+  // back as written. In a member name of an item's own, in a member name at the frame's top level, and as
+  // a key and inside a value of a tool's input, each decodes as it was sent.
+  asParsed(
+    'session_update.agent-item-lone-surrogate-member',
+    sessionWire({
+      kind: 'session_update',
+      body: {
+        update: 'agent_item',
+        runtime: 'claude',
+        item: { ...ITEM_AGENT_TEXT, '\ud800': 'a member named by half a pair' },
+        observedAt: AT,
+      },
+    }),
+  ),
+  asParsed(
+    'session_prompt.lone-surrogate-frame-key',
+    sessionWire({ kind: 'session_prompt', text: 'hello' }, { '\udfff': 'a member named by half a pair' }),
+  ),
+  asParsed(
+    'session_update.agent-item-lone-surrogate-tool-input',
+    sessionWire({
+      kind: 'session_update',
+      body: {
+        update: 'agent_item',
+        runtime: 'claude',
+        item: { ...ITEM_TOOL_CALL, input: { command: 'echo \ud83d', '\udc00': 'half a pair' } },
+        observedAt: AT,
+      },
+    }),
+  ),
+
   // Tolerances: the two members the codec defaults when an older peer omits them.
   {
     name: 'bulk_delivered.without-stat-pair',
@@ -2777,6 +2853,23 @@ const AUTHORED_WIRES: readonly AuthoredWire[] = [
       configuration: {
         ...unsetHostConfiguration(),
         agents: [{ ...CLAUDE_ENTRY, controlTier: { level: 'a-level-from-a-newer-peer', degrades: [] } }],
+      },
+      pendingRestart: [],
+      protocolRange: { min: PROTOCOL_VERSION_MIN, max: PROTOCOL_VERSION },
+    }),
+  ),
+  // Tolerance: a setter timing a newer peer adds, on a runtime entry.
+  asParsed(
+    'link_hello.agents-unknown-setter-timing',
+    controlWire({
+      kind: 'link_hello',
+      protocolVersion: PROTOCOL_VERSION,
+      hostId: 'host-1',
+      capabilities: [],
+      cursors: [],
+      configuration: {
+        ...unsetHostConfiguration(),
+        agents: [{ ...CLAUDE_ENTRY, rewritesInput: true, setterTiming: 'a-timing-from-a-newer-peer' }],
       },
       pendingRestart: [],
       protocolRange: { min: PROTOCOL_VERSION_MIN, max: PROTOCOL_VERSION },

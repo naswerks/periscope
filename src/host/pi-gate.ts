@@ -38,6 +38,16 @@ import { hookDecisionOf } from './codex-gate.js';
 import { openHookChannel } from './hook-channel.js';
 import type { PiHello, PiHelloEntry } from './pi-extension.js';
 import { PI_NAMES } from './pi-names.js';
+import type { AgentGateFacts } from '../control/frames.js';
+
+/**
+ * What this runtime's gate holds, stated once: its gate option reads `rewritesInput`, and its hello entry
+ * carries both.
+ * pi runs the object its handler was handed, which the extension rewrites in place, so an allow's rewritten
+ * input is the one that runs. Setters apply now (`pi-process.ts`): each is a command pi applies to its next
+ * model call.
+ */
+export const PI_GATE_FACTS: AgentGateFacts = { rewritesInput: true, setterTiming: 'now' };
 
 /**
  * How many distinct degrades one session raises on its state lane at most. One past it is handed to
@@ -254,7 +264,7 @@ export function createPiSessionGate(options: PiSessionGateOptions): PiSessionGat
     decisionTimeoutMs: options.decisionTimeoutMs,
     holdAfterMs: options.holdAfterMs,
     // pi runs the object its handler was handed, which the extension rewrites in place.
-    canRewriteInput: true,
+    canRewriteInput: PI_GATE_FACTS.rewritesInput,
   });
 
   const channel = openHookChannel({

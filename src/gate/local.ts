@@ -24,7 +24,8 @@
  */
 import type { Refusal } from '../core/refusal.js';
 import { refusal } from '../core/refusal.js';
-import type { DecisionRequest } from './decision.js';
+import type { DecisionRequest, LocalFinding, ShellDialect } from './decision.js';
+import type { ParsedCommand } from './command.js';
 import type { JailOptions, PathResolver } from './jail.js';
 import {
   checkPath,
@@ -34,7 +35,7 @@ import {
   commandFromToolInput,
   pathsFromToolInput,
 } from './jail.js';
-import { classifyShellCommand } from './shell.js';
+import { boundaryRulesOf, classifyShellCommand } from './shell.js';
 import { parseCommand, readCmdCommand } from './command.js';
 import { patchPaths } from './patch.js';
 import { isSocketWatch } from './tool-kind.js';
@@ -239,6 +240,26 @@ export interface LocalGateOptions {
   readonly resolvesWritesAgainstCallCwd?: boolean;
 }
 
+/** For each gate `localGate` built, what its own readings find in a shell call. */
+const FINDINGS = new WeakMap<LocalGate, (request: DecisionRequest) => readonly LocalFinding[]>();
+
+/**
+ * Every boundary rule the package's own gate finds in a shell call, each with the reading it fired under:
+ * a POSIX shell's, and the grammar the request names when the gate reads it (`readsShellDialect`), in that
+ * order, so the first is the rule the gate's own answer names when it names one. Empty for a call that runs
+ * no command, and for a gate this package did not build: an embedder's gate reads by rules this package
+ * cannot see, so it is reported as having found nothing.
+ *
+ * Observation only. Nothing here changes what the gate answers.
+ */
+export function localFindingsOf(
+  gate: LocalGate | undefined,
+  request: DecisionRequest,
+): readonly LocalFinding[] {
+  if (gate === undefined) return [];
+  return FINDINGS.get(gate)?.(request) ?? [];
+}
+
 /**
  * Build the local gate.
  *
@@ -290,7 +311,23 @@ export function localGate(options: LocalGateOptions): LocalGate {
     return refused?.reason === 'credential-path-denied' ? refused : null;
   };
 
-  return (request: DecisionRequest): Refusal | null => {
+  // The same readings the shell scan below makes, every rule each finds, none of the refusals.
+  const findings = (request: DecisionRequest): readonly LocalFinding[] => {
+    if (!shellTools.has(request.toolName) || isSocketWatch(request.toolName, request.toolInput)) return [];
+    const command = commandFromToolInput(request.toolInput);
+    if (command === null) return [];
+    const readings: [ShellDialect, ParsedCommand][] = [['posix', parseCommand(command)]];
+    if (readsShellDialect && request.shellDialect === 'powershell') {
+      readings.push(['powershell', parseCommand(command, 'powershell')]);
+    }
+    if (readsShellDialect && request.shellDialect === 'cmd')
+      readings.push(['cmd', parseCommand(command, 'cmd')]);
+    return readings.flatMap(([reading, parsed]) =>
+      boundaryRulesOf(parsed).map((rule) => ({ rule, reading })),
+    );
+  };
+
+  const gate: LocalGate = (request: DecisionRequest): Refusal | null => {
     // A `Monitor` call that watches a socket and names no command runs nothing a shell reads, so it is no
     // shell call. Any other shell tool's call with no command is refused below, whatever else it carries.
     if (shellTools.has(request.toolName) && !isSocketWatch(request.toolName, request.toolInput)) {
@@ -364,6 +401,8 @@ export function localGate(options: LocalGateOptions): LocalGate {
     // No opinion. The surrounding gate asks whoever it was going to ask.
     return null;
   };
+  FINDINGS.set(gate, findings);
+  return gate;
 }
 
 /**

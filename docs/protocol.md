@@ -88,7 +88,21 @@ and either can move first.
 
 A hello with no range does not decode: `protocolRange` is a declared member there. A new value in
 the open `capabilities` list needs no version bump; a new hello member does. The window today is
-`[19, 20]`. Version 20 adds, every member optional:
+`[20, 21]`. Version 21 adds, every member optional:
+
+- From v21, `rewritesInput` and `setterTiming` on each runtime entry of `configuration.agents`: what
+  the runtime's gate holds (the runtime entry, below);
+- From v21, `localFindings` on the decision request: every boundary rule the host's own gate found in a
+  shell call it asks about, each with the reading it fired under
+  ([Permission decisions are not on the wire](#permission-decisions-are-not-on-the-wire)).
+
+It adds no payload kind. A version-20 controller reads what this build sends: each new member rides a
+kind it already reads and is carried as an unknown key, and every frame it sends decodes here unchanged.
+The decision request is not negotiated, so a decider at any version is sent `localFindings` and reads
+it as an unknown member when it does not know it. `MEMBER_FIRST_PROTOCOL` on the protocol subpath lists
+each member newer than the window's floor with the protocol it arrived in.
+
+Version 20 added, every member optional:
 
 - `parentId` on a conversation item: the call that spawned the agent whose turn the item is from; an
   item of the session's own thread names none, which reads as null, so it is the item version 19 carried
@@ -96,11 +110,9 @@ the open `capabilities` list needs no version bump; a new hello member does. The
 - on each entry of a `tasks` fact, running or settled: the spawning call (`toolUseId`), the task's own
   `summary`, its `usage` and the `outputFile` its output is written to ([The fact layer](#the-fact-layer)).
 
-It adds no payload kind. A version-19 controller reads what this build sends: each new member rides a
-kind it already reads and is carried as an unknown key. A sub-agent's items are composed only on a link
-negotiated at 20 or above: a controller at 19 reads no `parentId`, so a sub-agent's item would read as
-the session's own, and it is sent none, as version 19 sent none. Every frame a version-19 controller
-sends decodes here unchanged.
+It added no payload kind. A sub-agent's items are composed only on a link negotiated at 20 or above: a
+controller at 19 reads no `parentId`, so a sub-agent's item would read as the session's own, and it was
+sent none, as version 19 sent none.
 
 Version 19 added the repositories a host serves beside its home one, and a session's own worktree of
 each, every member optional:
@@ -181,6 +193,15 @@ From v15, `configuration.agents` lists the runtimes the host can spawn sessions 
 - `available` and `unavailableReason`: a configured runtime that cannot run now (its binary absent
   or off its pinned version, its sign-in missing) is listed `available: false` with the reason, and a
   `session_new` naming it is refused `runtime-unavailable`. Claude is always available.
+- `rewritesInput` and `setterTiming`, from v21, each optional: whether the runtime's gate runs an
+  allow's rewritten input (`true`) or refuses that allow because the runtime runs a call only as asked
+  (`false`); and when a model, permission mode, effort or thinking change applies, one of `SETTER_TIMINGS`:
+  `now`, from the runtime's next model call, a turn already running included, or `next-turn`, from the
+  session's next turn, a turn already running not promised it. Claude runs a rewritten input and applies
+  at the next turn; Codex refuses one and applies at the next turn; Qwen Code, Copilot and opencode refuse
+  one and apply now; pi runs one and applies now. Each runtime's gate reads the same statement of them, so
+  the hello and the gate cannot disagree. A timing word this build does not declare is read, never refused,
+  and this host sends only the two.
 
 This host lists Claude, built from the same catalog read `agent` carries, then Codex, then Qwen
 Code, then pi, then Copilot and then opencode when its operator configured each ([configuration](configuration.md)), so `agents` is null when
@@ -1241,24 +1262,37 @@ body that is not JSON is an outage, and an outage refuses the tool.
 The request is `POST <PERISCOPE_DECISION_URL>` with `content-type: application/json`, the host's
 bearer as `Authorization` when it has one, and a JSON body that is a `DecisionRequest`:
 
-| member       | meaning                                                                                                                                                                                     |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `toolName`   | the tool the agent is calling, as the SDK names it (`Bash`, `Write`, `mcp__{server}__{tool}`)                                                                                               |
-| `toolUseId`  | the call's id, unique within the session; the hold the state machine opens is keyed by it                                                                                                   |
-| `toolInput`  | the call's input, verbatim, whatever the tool takes                                                                                                                                         |
-| `sessionKey` | **the controller's handle**, the same string every wire frame for this session is keyed by. Correlate on this and nothing else                                                              |
-| `sessionId`  | the agent's own id as the hook input carries it; a fact, not a key. The empty string when the input carries none, so a controller indexing on it fails exactly when a session is in trouble |
-| `cwd`        | the directory the call runs in                                                                                                                                                              |
-| `agentId`    | the subagent this call came from, or null on the main thread                                                                                                                                |
-| `agentType`  | the agent type when one is set, or null; present on the main thread too, so branch on `agentId`                                                                                             |
-| `toolKind`   | from v15: what kind of call this is, one of `TOOL_KINDS` (`shell`, `file_read`, `file_write`, `file_edit`, `mcp`, `web`, `other`), read from `toolName` by the runtime's map                |
-| `runtime`    | from v15: the runtime the session runs on (`claude`)                                                                                                                                        |
+| member          | meaning                                                                                                                                                                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `toolName`      | the tool the agent is calling, as the SDK names it (`Bash`, `Write`, `mcp__{server}__{tool}`)                                                                                                                    |
+| `toolUseId`     | the call's id, unique within the session; the hold the state machine opens is keyed by it                                                                                                                        |
+| `toolInput`     | the call's input, verbatim, whatever the tool takes                                                                                                                                                              |
+| `sessionKey`    | **the controller's handle**, the same string every wire frame for this session is keyed by. Correlate on this and nothing else                                                                                   |
+| `sessionId`     | the agent's own id as the hook input carries it; a fact, not a key. The empty string when the input carries none, so a controller indexing on it fails exactly when a session is in trouble                      |
+| `cwd`           | the directory the call runs in                                                                                                                                                                                   |
+| `agentId`       | the subagent this call came from, or null on the main thread                                                                                                                                                     |
+| `agentType`     | the agent type when one is set, or null; present on the main thread too, so branch on `agentId`                                                                                                                  |
+| `toolKind`      | from v15: what kind of call this is, one of `TOOL_KINDS` (`shell`, `file_read`, `file_write`, `file_edit`, `mcp`, `web`, `other`), read from `toolName` by the runtime's map                                     |
+| `runtime`       | from v15: the runtime the session runs on (`claude`)                                                                                                                                                             |
+| `localFindings` | from v21: every boundary rule the host's own gate found in this shell call, each `{ rule, reading }`, the rule the gate answered by first; present only on a call the gate found a boundary in, absent otherwise |
 
 `toolName` stays the tool's own name; `toolKind` lets a decider hold one policy per kind across
 runtimes. Claude's map: `Bash` and `PowerShell` are `shell`; `Read`, `Grep`, `Glob` and
 `NotebookRead` are `file_read`; `Write` is `file_write`; `Edit`, `MultiEdit` and `NotebookEdit` are
 `file_edit`; every `mcp__{server}__{tool}` is `mcp`; `WebFetch` and `WebSearch` are `web`; any other
 name is `other`, stated and never left out. Both members are absent from a host one release behind.
+
+`localFindings` is what the host saw, never what it did. A shell command its own gate finds a boundary
+in (a push, remote surgery, a branch deletion, a hard reset, a merge) is asked about, not refused, and
+the request it asks with names every rule that fired: `rule` is the rule's name (`git-push`,
+`git-remote-surgery`, `git-branch-delete`, `git-reset-hard`, `gh-pr-merge`, `az-repos-pr-complete`),
+and `reading` the grammar the command was read in when it fired, one of `posix`, `powershell` and `cmd`.
+A gate reads every command as a POSIX shell does, and in the grammar the request names too when the
+runtime's shell is another. The call is asked about exactly as it would be without the member, and the
+decider's answer is the answer. The list holds at most `MAX_LOCAL_FINDINGS` (32) findings and each
+`rule` at most `MAX_LOCAL_FINDING_RULE_LENGTH` (64) characters; `decisionRequest` in
+`contracts/wire-schema.json` states the bound. The host sets the member from its own gate alone: one
+the request arrived with is removed before anything is asked.
 
 The answer is the `Decision` above, as JSON, within the session's `decisionTimeoutMs`
 (`DEFAULT_DECISION_TIMEOUT_MS`, 50 s); a controller that holds a decision for a person keeps its

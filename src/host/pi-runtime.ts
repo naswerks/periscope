@@ -26,6 +26,7 @@ import { PiRpc } from './pi-rpc.js';
 import type { PiMessage } from './pi-wire.js';
 import { PiAvailableModels, parsed } from './pi-wire.js';
 import type { SpawnChild } from './stdio-rpc.js';
+import { PI_GATE_FACTS } from './pi-gate.js';
 
 /** How long the read at start waits for pi's model list. */
 export const PI_MODELS_TIMEOUT_MS = 20_000;
@@ -76,6 +77,8 @@ function piEntry(
     controlTier: CONTROL_TIERS[PI_RUNTIME],
     available,
     unavailableReason: reason === null ? null : bounded(reason, MAX_CONFIGURATION_VALUE_LENGTH),
+    rewritesInput: PI_GATE_FACTS.rewritesInput,
+    setterTiming: PI_GATE_FACTS.setterTiming,
   };
 }
 

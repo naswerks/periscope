@@ -69,6 +69,16 @@ import type { GateOutcome, TerminalOutcome } from './outcome.js';
 import { createCallDecision, unreadableRequest } from './call-decision.js';
 import type { LocalGate } from './local.js';
 import { claudeShellDialect, claudeToolKind } from './tool-kind.js';
+import type { AgentGateFacts } from '../control/frames.js';
+
+/**
+ * What this runtime's gate holds, stated once: its gate option reads `rewritesInput`, and its hello entry
+ * carries both.
+ * Claude's gate runs an allow's rewritten input (the hook's `updatedInput`). A change applies from the session's
+ * next turn: that is what was measured (`docs/configuration.md` § Effort and § Thinking), and whether a turn
+ * already running takes it is not.
+ */
+export const CLAUDE_GATE_FACTS: AgentGateFacts = { rewritesInput: true, setterTiming: 'next-turn' };
 
 /** Told about every outcome — allows, denials, outages, expiries. Never only the interesting ones. */
 export type OutcomeListener = (outcome: GateOutcome) => void;
@@ -242,6 +252,7 @@ export function permissionHooks(options: PermissionGateOptions): HookRegistratio
     ...(options.localGate === undefined ? {} : { localGate: options.localGate }),
     decisionTimeoutMs,
     holdAfterMs,
+    canRewriteInput: CLAUDE_GATE_FACTS.rewritesInput,
   });
 
   const handler = async (

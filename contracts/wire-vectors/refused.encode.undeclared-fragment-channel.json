@@ -20,6 +20,6 @@
     }
   },
   "name": "refused.encode.undeclared-fragment-channel",
-  "protocolVersion": 20,
+  "protocolVersion": 21,
   "wire": null
 }

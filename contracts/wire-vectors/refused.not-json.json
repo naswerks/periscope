@@ -5,6 +5,6 @@
   },
   "frame": null,
   "name": "refused.not-json",
-  "protocolVersion": 20,
+  "protocolVersion": 21,
   "wire": "not json at all"
 }

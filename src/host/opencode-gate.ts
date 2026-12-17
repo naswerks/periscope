@@ -68,6 +68,16 @@ import { opencodeRuleset } from './opencode-home.js';
 import type { OpencodeRule } from './opencode-sdk.js';
 import type { OpencodeMessage } from './opencode-wire.js';
 import { opencodeData, opencodeRecord, opencodeWord } from './opencode-wire.js';
+import type { AgentGateFacts } from '../control/frames.js';
+
+/**
+ * What this runtime's gate holds, stated once: its gate option reads `rewritesInput`, and its hello entry
+ * carries both.
+ * opencode's permission answer is always words, so an allow that rewrites the input is refused. Setters
+ * apply now (`opencode-process.ts`): a model or a mode set mid-session applies from the session's next model
+ * call, a running one included.
+ */
+export const OPENCODE_GATE_FACTS: AgentGateFacts = { rewritesInput: false, setterTiming: 'now' };
 
 /** One `permission.asked` event's data, read loosely. */
 export interface OpencodeAsked {
@@ -400,7 +410,7 @@ export function createOpencodeSessionGate(options: OpencodeSessionGateOptions): 
     decisionTimeoutMs: options.decisionTimeoutMs,
     holdAfterMs: options.holdAfterMs,
     // A permission answer can only approve or refuse the call asked.
-    canRewriteInput: false,
+    canRewriteInput: OPENCODE_GATE_FACTS.rewritesInput,
   });
 
   // What a call already allowed whole asks afterwards: held to this host's own gate, and asked of nobody.
@@ -412,7 +422,7 @@ export function createOpencodeSessionGate(options: OpencodeSessionGateOptions): 
     ...(local === undefined ? {} : { localGate: local }),
     decisionTimeoutMs: options.decisionTimeoutMs,
     holdAfterMs: options.holdAfterMs,
-    canRewriteInput: false,
+    canRewriteInput: OPENCODE_GATE_FACTS.rewritesInput,
   });
 
   const toolName = (action: string): string =>

@@ -35,6 +35,15 @@ import { CodexApprovals, CodexDecisionCache } from './codex-approvals.js';
 import { CodexGateWatch } from './codex-gate-watch.js';
 import { openHookChannel } from './hook-channel.js';
 import type { RpcAnswer, RpcId } from './stdio-rpc.js';
+import type { AgentGateFacts } from '../control/frames.js';
+
+/**
+ * What this runtime's gate holds, stated once: its gate option reads `rewritesInput`, and its hello entry
+ * carries both.
+ * Codex's hook can only let a call proceed or block it, so an allow that rewrites the input is refused.
+ * Setters apply at the next turn (`codex-process.ts`): each is held and sent on the next `turn/start`.
+ */
+export const CODEX_GATE_FACTS: AgentGateFacts = { rewritesInput: false, setterTiming: 'next-turn' };
 
 /** The variables a Codex session's app-server carries for its hook, by name: kept out of the agent's shell. */
 export const CODEX_HOOK_VARIABLES = [
@@ -171,7 +180,7 @@ export function createCodexSessionGate(options: CodexSessionGateOptions): CodexS
     decisionTimeoutMs: options.decisionTimeoutMs,
     holdAfterMs: options.holdAfterMs,
     // Codex's hook can only let a call proceed as asked or block it.
-    canRewriteInput: false,
+    canRewriteInput: CODEX_GATE_FACTS.rewritesInput,
   });
 
   const cache = new CodexDecisionCache();

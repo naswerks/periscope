@@ -22,6 +22,7 @@ import type { QwenRuntimeConfig } from './qwen-process.js';
 import { qwenInitFacts, startQwenProcess } from './qwen-process.js';
 import type { QwenMessage } from './qwen-wire.js';
 import { QWEN_PERMISSION_MODES } from './wire-request.js';
+import { QWEN_GATE_FACTS } from './qwen-gate.js';
 
 /** The effort words Qwen Code's `set_effort` takes: the same five the controller's vocabulary holds. */
 export const QWEN_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -58,6 +59,8 @@ function qwenEntry(version: string, available: boolean, reason: string | null): 
     controlTier: CONTROL_TIERS[QWEN_RUNTIME],
     available,
     unavailableReason: reason === null ? null : bounded(reason, MAX_CONFIGURATION_VALUE_LENGTH),
+    rewritesInput: QWEN_GATE_FACTS.rewritesInput,
+    setterTiming: QWEN_GATE_FACTS.setterTiming,
   };
 }
 

@@ -35,6 +35,7 @@ export type {
   FileChangeKind,
   FragmentChannel,
   Frame,
+  AgentGateFacts,
   HostAgent,
   HostAgentEntry,
   HostAgentSkills,
@@ -66,6 +67,7 @@ export type {
   ReceiptPluginError,
   ReceiptSource,
   RunningTaskEntry,
+  SetterTiming,
   SessionCancel,
   SessionConfigure,
   SessionEnd,
@@ -205,9 +207,11 @@ export {
   MAX_WORKSPACE_FILE_BYTES,
   MAX_WORKSPACE_READ_BYTES,
   NOTICE_LEVELS,
+  MEMBER_FIRST_PROTOCOL,
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_MIN,
   RECEIPT_SOURCES,
+  SETTER_TIMINGS,
   SKILL_DELIVERIES,
   SKILL_NAMINGS,
   TASK_SETTLEMENTS,
@@ -282,6 +286,11 @@ export { REFUSAL_REASONS, isRefusalReason } from './core/refusal.js';
 
 export type { Result } from './core/result.js';
 
+// The keys a host's configuration takes and the ones a controller may set over the wire (`host_configure`),
+// so a controller that offers a runner's settings reads them here rather than typing them again.
+export type { ConfigKey, WireConfigurableKey } from './core/config-keys.js';
+export { CONFIG_KEYS, WIRE_CONFIGURABLE_KEYS } from './core/config-keys.js';
+
 // ---------------------------------------------------------------------------
 // The permission surface — the one thing a controller is required to implement, so the one thing
 // this subpath must be able to type.
@@ -311,10 +320,18 @@ export type {
   Decision,
   DecisionReading,
   DecisionRequest,
+  LocalFinding,
   ShellDialect,
   ToolKind,
 } from './gate/decision.js';
-export { SHELL_DIALECTS, TOOL_KINDS, describeRaw, readDecision } from './gate/decision.js';
+export {
+  MAX_LOCAL_FINDINGS,
+  MAX_LOCAL_FINDING_RULE_LENGTH,
+  SHELL_DIALECTS,
+  TOOL_KINDS,
+  describeRaw,
+  readDecision,
+} from './gate/decision.js';
 
 export type { EscalationOptions, EscalationResponse, EscalationTransport } from './gate/escalate.js';
 

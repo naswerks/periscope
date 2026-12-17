@@ -48,6 +48,25 @@ export const SHELL_DIALECTS = ['posix', 'powershell', 'cmd'] as const;
 
 export type ShellDialect = (typeof SHELL_DIALECTS)[number];
 
+/**
+ * One boundary rule the host's own gate found in a shell call, and the reading of the command it fired
+ * under. `rule` is the rule's name as a refusal's detail opens with it (`git-push`, `gh-pr-merge`, …).
+ */
+export interface LocalFinding {
+  readonly rule: string;
+  readonly reading: ShellDialect;
+}
+
+/**
+ * The most findings one decision request carries. Today's rules under every reading are eighteen; the
+ * rest is room for a rule a newer host adds, because the request is not negotiated and an older controller
+ * still reads it.
+ */
+export const MAX_LOCAL_FINDINGS = 32;
+
+/** The longest rule name a finding carries. */
+export const MAX_LOCAL_FINDING_RULE_LENGTH = 64;
+
 /** What a decider is asked about. Everything the hook knows, in this package's own terms. */
 export interface DecisionRequest {
   readonly toolName: string;
@@ -99,6 +118,16 @@ export interface DecisionRequest {
    */
   readonly agentId: string | null;
   readonly agentType: string | null;
+  /**
+   * Every boundary rule the host's own gate found in this shell call, each with the reading of the
+   * command it fired under, the rule the gate answered by first (protocol 21). Present only on a call the
+   * gate found a boundary in and so asks about; absent otherwise, and from a host one release behind.
+   *
+   * What the host saw, never what it did: the call is asked about exactly as it would be without this, and
+   * the decider's answer is the answer. The host sets it from its own gate alone, so a request handed to
+   * the gate carrying one has it removed before anything is asked. An embedder's own gate finds none.
+   */
+  readonly localFindings?: readonly LocalFinding[];
 }
 
 /**

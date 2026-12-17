@@ -84,6 +84,95 @@ When a change is intended, regenerate and review the diff:
 npm run contracts:update
 ```
 
+### The wire schema
+
+`contracts/wire-schema.json` is the codec's schemas as JSON Schema (draft 2020-12), rendered by zod's
+`toJSONSchema` on the input side: what `decode` accepts, not what `encode` writes. `src/control/wire-schema.ts`
+renders it and `src/pins/wire-schema.test.ts` renders it again on every run and compares. The file is an
+envelope of four keys:
+
+- `protocolVersion`: the protocol the schema is of.
+- `schemas`: every schema by name. `frame` is a whole frame. `jsonValue` is the JSON value a body nests.
+  `hostConfiguration`, `hostAgent`, `hostAgentEntry` and `hostEndpoint` are the hello's. The five a body's
+  dispatch selects are `agentMessageRuntime`, `transitionControlTier`, `agentFactsBody`, `agentItemBody`
+  and `agentFragmentBody`, and one per fact and item kind is `fact.<kind>` and `item.<kind>`.
+  `decisionRequest` is the decision request a host posts to its decider, as far as the codec bounds it: its
+  `localFindings`, every other member left open. A schema names another by `$ref` to its bare name.
+- `dispatch`: the table `checkBody` reads, one row per body `update`. The schema cannot say it, because a
+  body is checked inside a refinement the render drops. Each row has:
+  - `update`, the body's `update`;
+  - `lane`: `update`, `delta` or `either`, the frame kind it is checked on (`session_update`, `session_delta`);
+  - `schema`, the name in `schemas` the value at `at` is checked against;
+  - `at`, the path to that value from the body, empty for the body itself; a step that is not an object
+    leaves the value unchecked;
+  - `family`, when present: once `schema` passes, the value at `family.by` names a kind, and the value at
+    `family.at` is checked against `<family.prefix>.<kind>` when `schemas` has it;
+  - `budget`, when present: once `schema` passes, the value at `budget.at` is held to the byte budget of the
+    check `budget.check` names.
+
+  A body whose `update` no row names is any JSON object.
+
+- `checks`: every check the codec makes that no schema carries, each an `id` and a line saying what it checks.
+  A consumer makes these by hand. `codec.ts` marks each where it is made (`uncarried('<id>', …)`), and the
+  render is refused while a listed check is marked nowhere, a mark is not listed, or a custom zod check
+  (`.refine`, `.superRefine`) carries no mark. A check written in plain code with no mark is the one shape
+  this cannot see, so a new one is marked and listed in the change that adds it.
+
+The keywords the schema uses, and no others: `$ref`, `$schema`, `additionalProperties`, `anyOf`, `const`,
+`default`, `exclusiveMinimum`, `items`, `maxItems`, `maxLength`, `maximum`, `minItems`, `minLength`,
+`minimum`, `oneOf`, `properties`, `propertyNames`, `required`, `type`.
+
+The pin holds the schema to this list both ways, so a zod upgrade that renders differently is a change
+somebody reads. How each reads here:
+
+- `type` is one word, or a word and `"null"` for a nullable member.
+- `additionalProperties` is `{}` (open, every object is) or a schema.
+- `default` is only ever `null`, on a member a peer may omit and that reads as null.
+- `minLength` and `maxLength` count code points, as zod does.
+- Every decode-ok vector is validated against `frame` by a second validator (ajv, a development dependency
+  of the pin alone).
+
+### The gate's cases
+
+`contracts/gate-vectors/` holds the shell classifier's answers, for a consumer that classifies shell
+commands itself to test against. There is one file per reading (`posix.json`, `powershell.json`, `cmd.json`)
+and one case per line, sorted by command. Each case is:
+
+- `id`: the first 16 hex digits of the SHA-256 of the reading, a newline and the command, so a case added
+  later moves no other id;
+- `command`;
+- `reading`;
+- `reason`: the refusal's reason, or `null` when the command flows;
+- `rule`: the boundary rule that fired, when the reason is `shell-boundary-command`.
+
+The cases are recorded, never typed. `src/pins/gate-vectors.test.ts` runs the gate's test files
+(`src/gate/*.test.ts`) once more with a recorder loaded (`src/test-support/gate-recorder.ts`).
+
+- **What is recorded.** Each command a test hands `parseCommand` or `classifyShellCommand`, at the outermost
+  call, with the reading it was read under. A command a test builds from a template or from parts is recorded
+  as it ran.
+- **What joins them.** The shapes `scripts/classifier-shapes.mjs` names, under every reading.
+- **Who answers.** The classifier answers each one in the pin, and the pin compares its answers with the files.
+- **What is left out.** The property tests (`*.property.test.ts`), because their commands are drawn at random,
+  and the live tests.
+- **What is red.** The pin names the files that classify (`CLASSIFYING`). It is red when one of them records
+  nothing, when another starts to, and when a classification's reading cannot be told.
+
+A test that adds a command to the gate's tests adds a case at the next `npm run contracts:update`, and that
+diff is read like any other contract's.
+
+### The decision requests
+
+`contracts/decision-requests/` holds decision requests, which ride HTTP rather than the link, so they sit apart
+from the wire vectors. `src/pins/decision-requests.test.ts` writes them.
+
+- **Recorded.** Each call is decided through `createCallDecision` with the package's own local gate, and the
+  request the decider is asked with is written as it was received. One has no boundary and so no
+  findings; one fires two rules; one is read both ways; one arrived carrying a finding the host removed.
+- **Past a bound.** Three are written from a recorded one with one member past a bound (`refused.*`).
+- **Checked.** Each is held to its `expect.valid` by the codec's `decisionRequestSchema` and, through ajv,
+  by `decisionRequest` in the published schema.
+
 ## Mutation testing
 
 `npm run test:mutation` runs Stryker over the codec, sequence, queue, backoff, command parser,

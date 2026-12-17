@@ -46,6 +46,7 @@ import type { ControlTier } from '../state/model.js';
 import type { SpawnChild, StdioRpcPeer } from './stdio-rpc.js';
 import { startStdioRpc } from './stdio-rpc.js';
 import { CODEX_PERMISSION_MODES } from './wire-request.js';
+import { CODEX_GATE_FACTS } from './codex-gate.js';
 
 /** How long the whole read at start may take. */
 export const CODEX_CATALOG_TIMEOUT_MS = 20_000;
@@ -103,6 +104,8 @@ export function unavailableCodexEntry(version: string, reason: string): HostAgen
     controlTier: CONTROL_TIERS[CODEX_RUNTIME],
     available: false,
     unavailableReason: bounded(reason, MAX_CONFIGURATION_VALUE_LENGTH),
+    rewritesInput: CODEX_GATE_FACTS.rewritesInput,
+    setterTiming: CODEX_GATE_FACTS.setterTiming,
   };
 }
 
@@ -131,6 +134,8 @@ export function availableCodexEntry(
     controlTier,
     available: true,
     unavailableReason: null,
+    rewritesInput: CODEX_GATE_FACTS.rewritesInput,
+    setterTiming: CODEX_GATE_FACTS.setterTiming,
   };
 }
 

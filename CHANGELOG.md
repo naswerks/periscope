@@ -6,6 +6,54 @@ for no wire or API change, minor for a protocol bump (the previous version stays
 minor), an agent SDK pin bump or an additive API, major for a wire change outside the window or a
 removed export. The package version and the wire protocol version are separate numbers.
 
+## [1.13.0] - 2026-12-17
+
+Protocol 21, the window `[20, 21]`. Every member it adds is optional, and a version-20 controller reads
+what this build sends, each new member carried as an unknown key. No gate answer changes: a finding is
+observation, and the call it rides is asked about exactly as before.
+
+- Added: `localFindings` on the decision request. A shell call the host's own gate finds a boundary in is
+  still asked about. The request now names every boundary rule that fired, not only the first, each with
+  the reading it fired under (`posix`, `powershell` or `cmd`), the rule the gate answered by first.
+  - It is bounded at `MAX_LOCAL_FINDINGS` (32) findings and `MAX_LOCAL_FINDING_RULE_LENGTH` (64)
+    characters per rule.
+  - The host sets it from its own gate alone, and removes one the request arrived with.
+  - An embedder's own `LocalGate` yields none; `LocalGate`'s type is unchanged.
+  - The request is not negotiated, so a decider at any version is sent it.
+- Added: `rewritesInput` and `setterTiming` on each runtime entry of the hello. `rewritesInput` says
+  whether the runtime's gate runs an allow's rewritten input. `setterTiming` says when a model, mode,
+  effort or thinking change applies: `now` or `next-turn` (`SETTER_TIMINGS`).
+  - Claude: `true`, `next-turn`. Codex: `false`, `next-turn`. Qwen Code, Copilot and opencode: `false`,
+    `now`. pi: `true`, `now`.
+  - Each adapter states them once beside its gate (`CLAUDE_GATE_FACTS` and its five twins), and its gate
+    option reads the same statement. Claude's timing is the measured one: a change applies from the next
+    turn.
+  - A timing word this build does not declare is read, never refused.
+- Added: `MEMBER_FIRST_PROTOCOL` on `@naswerks/periscope/protocol`, the protocol each member newer than the
+  window's floor arrived in. `docs/protocol.md` marks each "From vN", and a pin holds the two together.
+- Added: `contracts/decision-requests/`, shipped in the package: decision requests as this build asks with
+  them, with findings and without, and three past a bound.
+- Changed: every wire vector re-approved at protocol 21, with three more: a hello whose runtime entries carry
+  the gate's facts, one with a timing word from a newer peer, and an outgoing one with an undeclared timing,
+  which is refused.
+
+- Added: `contracts/wire-schema.json`, shipped in the package. It holds the codec's schemas as JSON Schema
+  (draft 2020-12, the input side: what `decode` accepts), each body schema by name, the dispatch a session
+  body is checked by, and the list of checks no schema carries. A consumer in another language reads it in
+  place of `codec.ts`. `CONTRIBUTING.md` § Contracts describes its keys and the keywords it uses; a pin
+  renders it again on every run.
+- Added: `contracts/gate-vectors/`, shipped in the package: the shell classifier's answer for each command
+  the gate's own tests classify and each named shape, under each reading it was read in (POSIX, PowerShell,
+  `cmd`). Each case has a stable id, its command, its reading, and the refusal's reason and boundary rule,
+  or none. The cases are recorded from the tests as they run, never typed.
+- Added: `CONFIG_KEYS` and `WIRE_CONFIGURABLE_KEYS`, with their types `ConfigKey` and `WireConfigurableKey`,
+  on `@naswerks/periscope/protocol` and the main entry: every key a host's configuration takes, and the ones a
+  controller may set with `host_configure`. They live in `src/core/config-keys.ts` now; `src/host/config-file.ts`
+  re-exports them as before.
+- Added: three wire vectors with a lone surrogate, written as JSON writes one (a `\u` escape): a member
+  name of an agent item's own, a member name at a frame's top level, and a key and a value in a tool call's
+  input. Each decodes as it was sent, so a consumer can hold its own reader to the same answer.
+
 ## [1.12.2] - 2026-12-16
 
 Protocol 20, the window `[19, 20]`, as in 1.12.1: no wire member, payload kind or reason is added or

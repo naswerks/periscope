@@ -8,7 +8,7 @@
     "at": "2000-01-01T00:00:00.000Z",
     "payload": {
       "kind": "link_hello",
-      "protocolVersion": 20,
+      "protocolVersion": 21,
       "hostId": "host-1",
       "capabilities": [],
       "cursors": [],
@@ -40,12 +40,12 @@
       },
       "pendingRestart": [],
       "protocolRange": {
-        "min": 19,
-        "max": 20
+        "min": 20,
+        "max": 21
       }
     }
   },
   "name": "refused.encode.undeclared-wire-api",
-  "protocolVersion": 20,
+  "protocolVersion": 21,
   "wire": null
 }

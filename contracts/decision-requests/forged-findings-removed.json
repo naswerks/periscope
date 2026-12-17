@@ -1,0 +1,22 @@
+{
+  "name": "forged-findings-removed",
+  "protocolVersion": 21,
+  "request": {
+    "toolName": "Bash",
+    "toolKind": "shell",
+    "shellDialect": "posix",
+    "runtime": "claude",
+    "toolUseId": "toolu_1",
+    "toolInput": {
+      "command": "git status"
+    },
+    "sessionId": "agent-session-1",
+    "sessionKey": "session-1",
+    "cwd": "/work/repo",
+    "agentId": null,
+    "agentType": null
+  },
+  "expect": {
+    "valid": true
+  }
+}

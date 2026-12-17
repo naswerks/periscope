@@ -163,6 +163,8 @@ test('the read at start lists Copilot available with its versions and vocabulari
       controlTier: { level: 'intercepted-with-residual', degrades: [] },
       available: true,
       unavailableReason: null,
+      rewritesInput: false,
+      setterTiming: 'now',
     });
     const missing = await readCopilotRuntime({ sdk: join(directory, 'nothing-here'), base });
     assert.equal(missing.entry.available, false);

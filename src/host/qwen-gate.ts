@@ -45,6 +45,15 @@ import { HOOK_TIMEOUT_EVENT } from '../state/model.js';
 import type { SpawnDegrade } from './codex-gate.js';
 import type { QwenControlAnswer } from './qwen-control.js';
 import { CanUseToolRequest, parsed } from './qwen-wire.js';
+import type { AgentGateFacts } from '../control/frames.js';
+
+/**
+ * What this runtime's gate holds, stated once: its gate option reads `rewritesInput`, and its hello entry
+ * carries both.
+ * Qwen Code's permission answer runs a call as asked or not at all, so an allow that rewrites the input is
+ * refused. Setters apply now (`qwen-process.ts`): each is a control request the CLI applies at once.
+ */
+export const QWEN_GATE_FACTS: AgentGateFacts = { rewritesInput: false, setterTiming: 'now' };
 
 /** The CLI's own ceiling for its permission timeout: a larger value is ignored and 60 seconds used. */
 export const QWEN_MAX_PERMISSION_TIMEOUT_MS = 600_000;
@@ -215,7 +224,7 @@ export function createQwenSessionGate(options: QwenSessionGateOptions): QwenSess
     decisionTimeoutMs: options.decisionTimeoutMs,
     holdAfterMs: options.holdAfterMs,
     // The CLI runs the call it built from the arguments it asked about, whatever an allow carries.
-    canRewriteInput: false,
+    canRewriteInput: QWEN_GATE_FACTS.rewritesInput,
   });
 
   const requestOf = (raw: JsonObject): DecisionRequest | null => {

@@ -10,6 +10,7 @@ import type { HostAgent, HostAgentEntry } from '../control/frames.js';
 import { DEFAULT_RUNTIME } from '../control/frames.js';
 import { CONTROL_TIERS } from '../sessions/runtimes.js';
 import { EFFORT_LEVELS, PERMISSION_MODES } from './wire-request.js';
+import { CLAUDE_GATE_FACTS } from '../gate/gate.js';
 
 /**
  * The hello's entry for Claude, from a catalog read. Claude is always available: the catalog was read
@@ -29,6 +30,8 @@ export function claudeAgentEntry(agent: HostAgent): HostAgentEntry {
     controlTier: CONTROL_TIERS[DEFAULT_RUNTIME],
     available: true,
     unavailableReason: null,
+    rewritesInput: CLAUDE_GATE_FACTS.rewritesInput,
+    setterTiming: CLAUDE_GATE_FACTS.setterTiming,
   };
 }
 

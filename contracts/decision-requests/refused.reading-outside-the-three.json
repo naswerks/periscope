@@ -1,0 +1,28 @@
+{
+  "name": "refused.reading-outside-the-three",
+  "protocolVersion": 21,
+  "request": {
+    "toolName": "Bash",
+    "toolKind": "shell",
+    "shellDialect": "posix",
+    "runtime": "claude",
+    "toolUseId": "toolu_1",
+    "toolInput": {
+      "command": "git reset --hard HEAD~1 && git push origin main"
+    },
+    "sessionId": "agent-session-1",
+    "sessionKey": "session-1",
+    "cwd": "/work/repo",
+    "agentId": null,
+    "agentType": null,
+    "localFindings": [
+      {
+        "rule": "git-push",
+        "reading": "zsh"
+      }
+    ]
+  },
+  "expect": {
+    "valid": false
+  }
+}

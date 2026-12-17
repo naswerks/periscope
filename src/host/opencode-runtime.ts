@@ -24,6 +24,7 @@ import type { OpencodeInstall } from './opencode-sdk.js';
 import { OPENCODE_SDK_PINNED_VERSION, nodeCanRunOpencode, readOpencodeInstall } from './opencode-sdk.js';
 import type { OpencodeMessage } from './opencode-wire.js';
 import { OPENCODE_DELTA_EVENTS } from './opencode-wire.js';
+import { OPENCODE_GATE_FACTS } from './opencode-gate.js';
 
 /** What the read at start found. */
 export interface OpencodeRuntimeRead {
@@ -58,6 +59,8 @@ function opencodeEntry(available: boolean, reason: string | null): HostAgentEntr
     controlTier: CONTROL_TIERS[OPENCODE_RUNTIME],
     available,
     unavailableReason: reason === null ? null : bounded(reason, MAX_CONFIGURATION_VALUE_LENGTH),
+    rewritesInput: OPENCODE_GATE_FACTS.rewritesInput,
+    setterTiming: OPENCODE_GATE_FACTS.setterTiming,
   };
 }
 

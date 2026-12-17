@@ -26,6 +26,7 @@ import type {
 } from './frames.js';
 import {
   CACHE_TTLS,
+  SETTER_TIMINGS,
   COMPACTION_OUTCOMES,
   COMPACTION_STATUSES,
   COMPACTION_TRIGGERS,
@@ -64,7 +65,7 @@ import {
   TURN_SCOPES,
 } from './frames.js';
 import { MAX_WORKSPACE_ID_LENGTH } from '../core/workspace-id.js';
-import { TOOL_KINDS } from '../gate/decision.js';
+import { MAX_LOCAL_FINDINGS, MAX_LOCAL_FINDING_RULE_LENGTH, TOOL_KINDS } from '../gate/decision.js';
 import { agentItemBytes } from './item-budget.js';
 import { CONTROL_TIER_LEVELS } from '../state/model.js';
 
@@ -82,6 +83,68 @@ const UTF8 = new TextEncoder();
 
 function utf8ByteLength(text: string): number {
   return UTF8.encode(text).length;
+}
+
+/**
+ * Every check this codec makes that its schemas cannot carry, by id, each with what it checks. The
+ * published schema (`contracts/wire-schema.json`) lists them under `checks`, so a consumer reading it
+ * knows what it must check by hand. Each is made where `uncarried` marks it, and the export refuses a
+ * listed check no mark names, and a custom schema check no mark names.
+ */
+export const UNCARRIED_CHECKS = {
+  'frame-bytes':
+    'A frame is at most MAX_FRAME_BYTES bytes as UTF-8, read or written; a longer one is refused frame-too-large.',
+  'frame-json': 'A frame read is JSON text; text that does not parse is refused frame-not-json.',
+  'frame-serializable': 'A frame written serialises as JSON; one that does not is refused frame-malformed.',
+  'body-dispatch':
+    'A session_update or session_delta body is checked by its update and lane against the schema its dispatch row names, then the kind schema that row selects, then the byte budget it names.',
+  'agent-item-bytes': "An agent_item body's item is at most MAX_AGENT_ITEM_BYTES bytes as JSON.",
+  'additional-repositories-unique': "session_new's additionalRepositories names no repository twice.",
+  'agent-catalog-bytes':
+    "A hello's configuration.agent is at most MAX_AGENT_CATALOG_BYTES bytes as JSON; the host holds it to that before it sends one.",
+  'agents-list-bytes':
+    "A hello's configuration.agents is at most MAX_AGENT_CATALOG_BYTES bytes as JSON; the host holds it to that before it sends one.",
+  'endpoints-list-bytes':
+    "A hello's configuration.endpoints is at most MAX_ENDPOINT_CATALOG_BYTES bytes as JSON; the host holds it to that before it sends one.",
+  'outbound-refusal-reason':
+    'A frame written carries only the refusal reasons this build declares; a frame read may carry any.',
+  'outbound-fact-word':
+    'A frame written carries only the fact-layer words this build declares; a frame read may carry any.',
+  'outbound-item-word':
+    "A frame written carries only the item stream's words this build declares; a frame read may carry any.",
+  'outbound-tier-level':
+    'A frame or hello written carries only the control tier levels this build declares; one read may carry any.',
+  'outbound-wire-api':
+    "A frame or hello written carries only the endpoints' wire APIs this build declares; one read may carry any.",
+  'outbound-setter-timing':
+    'A hello or configure answer written carries only the setter timings this build declares; one read may carry any.',
+  'outbound-skill-word':
+    "A frame written carries only the runtimes' skill words this build declares; a frame read may carry any.",
+} as const satisfies Readonly<Record<string, string>>;
+
+/** The id of one check this codec makes that its schemas cannot carry. */
+export type UncarriedCheck = keyof typeof UNCARRIED_CHECKS;
+
+/** The custom schema checks `uncarried` has marked, each with its id. */
+const MARKED = new WeakMap<object, UncarriedCheck>();
+
+/**
+ * Marks a check this codec makes that its schemas cannot carry, where it is made, and returns what it
+ * was handed: a schema, whose custom checks are then known by `id`, or the value the check reads.
+ */
+function uncarried<T>(id: UncarriedCheck, checked: T): T {
+  const checks = (checked as unknown as { _zod?: { def?: { checks?: readonly object[] } } } | null)?._zod?.def
+    ?.checks;
+  for (const check of checks ?? []) {
+    const kind = (check as { _zod?: { def?: { check?: string } } })._zod?.def?.check;
+    if (kind === 'custom' && !MARKED.has(check)) MARKED.set(check, id);
+  }
+  return checked;
+}
+
+/** The id a custom schema check was marked with, or null when no mark names it. */
+export function uncarriedCheckOf(check: object): UncarriedCheck | null {
+  return MARKED.get(check) ?? null;
 }
 
 const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
@@ -179,6 +242,10 @@ const hostAgentEntrySchema = z.looseObject({
   controlTier: controlTierSchema,
   available: z.boolean(),
   unavailableReason: z.string().max(MAX_CONFIGURATION_VALUE_LENGTH).nullable(),
+  // Protocol 21, each optional: a host one release behind omits them. The timing is read as a bounded word,
+  // so a newer host's word is carried; this host sends only the words it declares.
+  rewritesInput: z.boolean().optional(),
+  setterTiming: z.string().min(1).max(MAX_FACT_WORD_LENGTH).optional(),
 });
 
 const hostAgentsSchema = z.array(hostAgentEntrySchema).max(MAX_AGENT_ENTRIES);
@@ -215,6 +282,24 @@ const hostRepositorySchema = z.looseObject({
 });
 
 const hostRepositoriesSchema = z.array(hostRepositorySchema).max(MAX_REPOSITORIES + 1);
+
+/**
+ * The decision request a host sends its decider, as far as this codec checks it: the findings protocol 21
+ * added, bounded like every list the codec reads, each finding's reading one of the three. Every other
+ * member is the decider's to read and is left open here. Nothing decodes a request with this; it is the
+ * bound a decider holds the member to, published with the wire's schemas.
+ */
+export const decisionRequestSchema = z.looseObject({
+  localFindings: z
+    .array(
+      z.looseObject({
+        rule: z.string().min(1).max(MAX_LOCAL_FINDING_RULE_LENGTH),
+        reading: z.union([z.literal('posix'), z.literal('powershell'), z.literal('cmd')]),
+      }),
+    )
+    .max(MAX_LOCAL_FINDINGS)
+    .optional(),
+});
 
 const hostConfigurationSchema = z.looseObject({
   repositoryRoot: configurationValueSchema,
@@ -524,58 +609,137 @@ function carryIssues(
 const transitionControlTierSchema = controlTierSchema.nullable().optional();
 
 /**
- * The checks a body earns by its `update`, for the bodies protocols 15 and 16 added shapes to. Every
- * other body is open JSON, exactly as before.
+ * The schemas a session body is checked against, by the name the published schema gives each: the
+ * five a body's `update` selects, and one per fact and per item kind this build models (`fact.<kind>`,
+ * `item.<kind>`).
  */
+export const BODY_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
+  agentMessageRuntime: agentMessageRuntimeSchema,
+  transitionControlTier: transitionControlTierSchema,
+  agentFactsBody: agentFactsBodySchema,
+  agentItemBody: agentItemBodySchema,
+  agentFragmentBody: agentFragmentBodySchema,
+  ...Object.fromEntries(Object.entries(FACT_SCHEMAS).map(([kind, schema]) => [`fact.${kind}`, schema])),
+  ...Object.fromEntries(Object.entries(ITEM_SCHEMAS).map(([kind, schema]) => [`item.${kind}`, schema])),
+};
+
+/** One row of the body dispatch. Every path is a list of member names, read from the body. */
+export interface BodyDispatchRow {
+  /** The body's `update`. */
+  readonly update: string;
+  /** The lane it is checked on: `update`, `delta`, or `either`. */
+  readonly lane: 'update' | 'delta' | 'either';
+  /** The name in `BODY_SCHEMAS` of the schema the value at `at` is checked against. */
+  readonly schema: string;
+  /** Where that value is: empty for the body itself. A step that is not an object leaves it unchecked. */
+  readonly at: readonly string[];
+  /**
+   * Once `schema` passes: the member at `by` names a kind, and the value at `at` is checked against
+   * `BODY_SCHEMAS[prefix + '.' + kind]`, when this build models that kind.
+   */
+  readonly family?: {
+    readonly prefix: string;
+    readonly by: readonly string[];
+    readonly at: readonly string[];
+  };
+  /** Once `schema` passes: the value at `at` is held to the byte budget the named check states. */
+  readonly budget?: { readonly check: string; readonly at: readonly string[] };
+}
+
+/**
+ * The checks a session body earns by its `update` and its lane, for the bodies protocols 15 and 16
+ * added shapes to. Every other body is open JSON. `checkBody` reads this table, and the published
+ * schema carries it as it is (`contracts/wire-schema.json`, `dispatch`), so the dispatch a consumer
+ * reads is the one this codec runs.
+ */
+export const BODY_DISPATCH: readonly BodyDispatchRow[] = [
+  { update: 'agent_message', lane: 'either', schema: 'agentMessageRuntime', at: [] },
+  // Only the tier protocol 15 added is checked; the rest of a transition stays unnarrowed.
+  {
+    update: 'state_transition',
+    lane: 'update',
+    schema: 'transitionControlTier',
+    at: ['transition', 'controlTier'],
+  },
+  {
+    update: 'agent_facts',
+    lane: 'update',
+    schema: 'agentFactsBody',
+    at: [],
+    family: { prefix: 'fact', by: ['fact', 'kind'], at: ['fact'] },
+  },
+  {
+    update: 'agent_item',
+    lane: 'update',
+    schema: 'agentItemBody',
+    at: [],
+    family: { prefix: 'item', by: ['item', 'kind'], at: ['item'] },
+    budget: { check: 'agent-item-bytes', at: ['item'] },
+  },
+  { update: 'agent_fragment', lane: 'delta', schema: 'agentFragmentBody', at: [] },
+];
+
+/** The byte budgets a dispatch row can name, by the id the codec's list of its checks gives each. */
+const BODY_BUDGETS: Readonly<Record<string, { bytes: number; what: string; takes: string }>> = {
+  'agent-item-bytes': uncarried('agent-item-bytes', {
+    bytes: MAX_AGENT_ITEM_BYTES,
+    what: 'the item',
+    takes: 'an item takes',
+  }),
+};
+
+/** The value at `path` under `value`, or `MISSING` when a step on the way is not an object. */
+const MISSING = Symbol('missing');
+function valueAt(value: unknown, path: readonly string[]): unknown {
+  let here = value;
+  for (const step of path) {
+    if (typeof here !== 'object' || here === null || Array.isArray(here)) return MISSING;
+    here = (here as Record<string, unknown>)[step];
+  }
+  return here;
+}
+
+/** The checks a body earns by its `update` and its lane: the row of `BODY_DISPATCH` that names them. */
 function checkBody(body: JsonObject, lane: 'update' | 'delta', ctx: BodyCheckContext): void {
   const update = body['update'];
-  if (update === 'agent_message') {
-    carryIssues(agentMessageRuntimeSchema.safeParse(body), [], ctx);
-    return;
+  const row = BODY_DISPATCH.find(
+    (candidate) => candidate.update === update && (candidate.lane === 'either' || candidate.lane === lane),
+  );
+  if (row === undefined) return;
+  const checked = valueAt(body, row.at);
+  const schema = BODY_SCHEMAS[row.schema];
+  if (checked === MISSING || schema === undefined) return;
+  const parsed = schema.safeParse(checked);
+  carryIssues(parsed, row.at, ctx);
+  if (!parsed.success) return;
+  if (row.family !== undefined) {
+    const kind = valueAt(parsed.data, row.family.by);
+    const member = typeof kind === 'string' ? BODY_SCHEMAS[`${row.family.prefix}.${kind}`] : undefined;
+    const value = valueAt(parsed.data, row.family.at);
+    if (member !== undefined && value !== MISSING) carryIssues(member.safeParse(value), row.family.at, ctx);
   }
-  if (lane === 'update' && update === 'state_transition') {
-    // Only the tier protocol 15 added is checked; the rest of a transition stays unnarrowed.
-    const transition = body['transition'];
-    if (typeof transition !== 'object' || transition === null || Array.isArray(transition)) return;
-    carryIssues(
-      transitionControlTierSchema.safeParse(transition['controlTier']),
-      ['transition', 'controlTier'],
-      ctx,
-    );
-    return;
-  }
-  if (lane === 'update' && update === 'agent_facts') {
-    const parsed = agentFactsBodySchema.safeParse(body);
-    carryIssues(parsed, [], ctx);
-    if (!parsed.success) return;
-    const kind = parsed.data.fact.kind;
-    const schema = (FACT_SCHEMAS as Partial<Record<string, z.ZodType>>)[kind];
-    if (schema !== undefined) carryIssues(schema.safeParse(parsed.data.fact), ['fact'], ctx);
-    return;
-  }
-  if (lane === 'update' && update === 'agent_item') {
-    const parsed = agentItemBodySchema.safeParse(body);
-    carryIssues(parsed, [], ctx);
-    if (!parsed.success) return;
-    const schema = (ITEM_SCHEMAS as Partial<Record<string, z.ZodType>>)[parsed.data.item.kind];
-    if (schema !== undefined) carryIssues(schema.safeParse(parsed.data.item), ['item'], ctx);
-    const byteCount = agentItemBytes(body['item']);
-    if (byteCount > MAX_AGENT_ITEM_BYTES) {
+  const budget = row.budget === undefined ? undefined : BODY_BUDGETS[row.budget.check];
+  const budgeted = row.budget === undefined ? MISSING : valueAt(body, row.budget.at);
+  if (row.budget !== undefined && budget !== undefined && budgeted !== MISSING) {
+    const byteCount = agentItemBytes(budgeted);
+    if (byteCount > budget.bytes) {
       ctx.addIssue({
         code: 'custom',
-        message: `the item is ${byteCount} bytes as JSON, over the ${MAX_AGENT_ITEM_BYTES} an item takes`,
-        path: ['item'],
+        message: `${budget.what} is ${byteCount} bytes as JSON, over the ${budget.bytes} ${budget.takes}`,
+        path: [...row.budget.at],
       });
     }
-    return;
-  }
-  if (lane === 'delta' && update === 'agent_fragment') {
-    carryIssues(agentFragmentBodySchema.safeParse(body), [], ctx);
   }
 }
 
-const sessionUpdateBodySchema = jsonObjectSchema.superRefine((body, ctx) => checkBody(body, 'update', ctx));
-const sessionDeltaBodySchema = jsonObjectSchema.superRefine((body, ctx) => checkBody(body, 'delta', ctx));
+const sessionUpdateBodySchema = uncarried(
+  'body-dispatch',
+  jsonObjectSchema.superRefine((body, ctx) => checkBody(body, 'update', ctx)),
+);
+const sessionDeltaBodySchema = uncarried(
+  'body-dispatch',
+  jsonObjectSchema.superRefine((body, ctx) => checkBody(body, 'delta', ctx)),
+);
 
 // `looseObject` throughout: unknown keys are carried, not stripped and not fatal.
 /** The members of one release ask, shared by the single kind and the bulk entries. */
@@ -682,12 +846,15 @@ const sessionPayloadSchema = z.discriminatedUnion('kind', [
     // Protocol 19, and optional: a controller one release behind omits it. Each is a repository's
     // name; whether this host serves it is the host's question, answered `repository-unknown`. A
     // name given twice would ask for one worktree twice, so the list is refused whole.
-    additionalRepositories: z
-      .array(z.string().min(1).max(MAX_REPOSITORY_NAME_LENGTH))
-      .max(MAX_REPOSITORIES)
-      .refine((names) => new Set(names).size === names.length, {
-        message: 'additionalRepositories names a repository twice',
-      })
+    additionalRepositories: uncarried(
+      'additional-repositories-unique',
+      z
+        .array(z.string().min(1).max(MAX_REPOSITORY_NAME_LENGTH))
+        .max(MAX_REPOSITORIES)
+        .refine((names) => new Set(names).size === names.length, {
+          message: 'additionalRepositories names a repository twice',
+        }),
+    )
       .nullable()
       .optional(),
   }),
@@ -975,6 +1142,22 @@ const frameSchema = z.discriminatedUnion('frame', [
 ]);
 
 /**
+ * The schemas the published wire schema names, by the name it gives each: the frame as `decode` reads
+ * it, the JSON value it nests (named, so its recursion has a stable name), the hello's host schemas,
+ * and every schema a body's dispatch row can select.
+ */
+export const WIRE_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
+  frame: frameSchema,
+  jsonValue: jsonValueSchema,
+  hostConfiguration: hostConfigurationSchema,
+  hostAgent: hostAgentSchema,
+  hostAgentEntry: hostAgentEntrySchema,
+  hostEndpoint: hostEndpointSchema,
+  decisionRequest: decisionRequestSchema,
+  ...BODY_SCHEMAS,
+};
+
+/**
  * A frame to a wire string.
  *
  * Refuses a frame that does not match the shape `decode` accepts, with the same per-kind schema, so
@@ -988,7 +1171,7 @@ export function encode(frame: Frame): Result<string> {
   // `RefusalReason`, which is a compile-time guarantee a single `as` defeats. This is the one
   // place a frame becomes bytes, so checking here makes "nothing this host emits carries an
   // undeclared reason" true by construction. Two mechanisms, one invariant.
-  const undeclared = undeclaredRefusalReason(frame);
+  const undeclared = uncarried('outbound-refusal-reason', undeclaredRefusalReason(frame));
   if (undeclared !== null) {
     return refuse(
       'frame-malformed',
@@ -1002,11 +1185,12 @@ export function encode(frame: Frame): Result<string> {
   // the endpoints' wire APIs and the runtimes' skill words: a newer peer's word is read on the way in,
   // and this host may send only the words it declares.
   const undeclaredWord =
-    undeclaredFactWord(frame) ??
-    undeclaredItemWord(frame) ??
-    undeclaredTierLevel(frame) ??
-    undeclaredWireApi(frame) ??
-    undeclaredSkillWord(frame);
+    uncarried('outbound-fact-word', undeclaredFactWord(frame)) ??
+    uncarried('outbound-item-word', undeclaredItemWord(frame)) ??
+    uncarried('outbound-tier-level', undeclaredTierLevel(frame)) ??
+    uncarried('outbound-wire-api', undeclaredWireApi(frame)) ??
+    uncarried('outbound-skill-word', undeclaredSkillWord(frame)) ??
+    uncarried('outbound-setter-timing', undeclaredSetterTiming(frame));
   if (undeclaredWord !== null) {
     return refuse(
       'frame-malformed',
@@ -1025,13 +1209,13 @@ export function encode(frame: Frame): Result<string> {
 
   let text: string;
   try {
-    text = JSON.stringify(frame);
+    text = uncarried('frame-serializable', JSON.stringify(frame));
   } catch (error) {
     return refuse('frame-malformed', `frame is not serializable: ${describe(error)}`);
   }
 
   const byteCount = utf8ByteLength(text);
-  if (byteCount > MAX_FRAME_BYTES) {
+  if (uncarried('frame-bytes', byteCount > MAX_FRAME_BYTES)) {
     return refuse(
       'frame-too-large',
       `frame is ${byteCount} bytes, over the ${MAX_FRAME_BYTES} limit — bulk content does not ride ` +
@@ -1045,7 +1229,7 @@ export function encode(frame: Frame): Result<string> {
 /** A wire string to a frame. Never throws: every failure path returns a named refusal. */
 export function decode(raw: string): Result<Frame> {
   const byteCount = utf8ByteLength(raw);
-  if (byteCount > MAX_FRAME_BYTES) {
+  if (uncarried('frame-bytes', byteCount > MAX_FRAME_BYTES)) {
     return refuse(
       'frame-too-large',
       `received ${byteCount} bytes, over the ${MAX_FRAME_BYTES} limit — bulk content does not ride ` +
@@ -1055,7 +1239,7 @@ export function decode(raw: string): Result<Frame> {
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = uncarried('frame-json', JSON.parse(raw));
   } catch (error) {
     return refuse('frame-not-json', `not JSON: ${describe(error)}`);
   }
@@ -1077,7 +1261,7 @@ export function hostAgentProblem(agent: HostAgent): string | null {
   const shape = hostAgentSchema.safeParse(agent);
   if (!shape.success) return shape.error.issues.map(describeIssue).join('; ');
   const byteCount = utf8ByteLength(JSON.stringify(agent));
-  if (byteCount > MAX_AGENT_CATALOG_BYTES) {
+  if (uncarried('agent-catalog-bytes', byteCount > MAX_AGENT_CATALOG_BYTES)) {
     return `the catalog is ${byteCount} bytes as JSON, over the ${MAX_AGENT_CATALOG_BYTES} a hello gives it`;
   }
   return null;
@@ -1091,11 +1275,13 @@ export function hostAgentProblem(agent: HostAgent): string | null {
 export function hostAgentsProblem(agents: readonly HostAgentEntry[]): string | null {
   const shape = hostAgentsSchema.safeParse(agents);
   if (!shape.success) return shape.error.issues.map(describeIssue).join('; ');
-  const undeclared = undeclaredEntryLevel(agents);
+  const undeclared = uncarried('outbound-tier-level', undeclaredEntryLevel(agents));
   if (undeclared !== null)
     return `${undeclared.member} "${undeclared.value}" is not a level this host declares`;
+  const timing = uncarried('outbound-setter-timing', undeclaredEntryTiming(agents));
+  if (timing !== null) return `${timing.member} "${timing.value}" is not a setter timing this host declares`;
   const byteCount = utf8ByteLength(JSON.stringify(agents));
-  if (byteCount > MAX_AGENT_CATALOG_BYTES) {
+  if (uncarried('agents-list-bytes', byteCount > MAX_AGENT_CATALOG_BYTES)) {
     return `the runtimes list is ${byteCount} bytes as JSON, over the ${MAX_AGENT_CATALOG_BYTES} a hello gives it`;
   }
   return null;
@@ -1109,11 +1295,11 @@ export function hostAgentsProblem(agents: readonly HostAgentEntry[]): string | n
 export function hostEndpointsProblem(endpoints: readonly HostEndpoint[]): string | null {
   const shape = hostEndpointsSchema.safeParse(endpoints);
   if (!shape.success) return shape.error.issues.map(describeIssue).join('; ');
-  const undeclared = undeclaredEndpointApi(endpoints);
+  const undeclared = uncarried('outbound-wire-api', undeclaredEndpointApi(endpoints));
   if (undeclared !== null)
     return `${undeclared.member} "${undeclared.value}" is not a wire API this host declares`;
   const byteCount = utf8ByteLength(JSON.stringify(endpoints));
-  if (byteCount > MAX_ENDPOINT_CATALOG_BYTES) {
+  if (uncarried('endpoints-list-bytes', byteCount > MAX_ENDPOINT_CATALOG_BYTES)) {
     return `the endpoints list is ${byteCount} bytes as JSON, over the ${MAX_ENDPOINT_CATALOG_BYTES} a hello gives it`;
   }
   return null;
@@ -1317,6 +1503,31 @@ function undeclaredEntryLevel(agents: readonly HostAgentEntry[] | null | undefin
     if (typeof tier !== 'object' || tier === null) continue;
     const level = (tier as { level?: unknown }).level;
     const undeclared = wordOutside(`agents.${index}.controlTier.level`, level, CONTROL_TIER_LEVELS);
+    if (undeclared !== null) return undeclared;
+  }
+  return null;
+}
+
+/** The first undeclared setter timing on an outgoing hello's or configure answer's runtime entries, else null. */
+function undeclaredSetterTiming(frame: Frame): UndeclaredWord | null {
+  if (frame.frame === 'control') {
+    return frame.payload.kind === 'link_hello'
+      ? undeclaredEntryTiming(frame.payload.configuration.agents)
+      : null;
+  }
+  const payload = frame.payload;
+  return payload.kind === 'host_configure_result'
+    ? undeclaredEntryTiming(payload.configuration.agents)
+    : null;
+}
+
+/** The first undeclared setter timing among a configuration's runtime entries, else null. Absent is no word. */
+function undeclaredEntryTiming(agents: readonly HostAgentEntry[] | null | undefined): UndeclaredWord | null {
+  if (!Array.isArray(agents)) return null;
+  for (const [index, entry] of (agents as readonly unknown[]).entries()) {
+    const timing = (entry as { setterTiming?: unknown } | null)?.setterTiming;
+    if (timing === undefined) continue;
+    const undeclared = wordOutside(`agents.${index}.setterTiming`, timing, SETTER_TIMINGS);
     if (undeclared !== null) return undeclared;
   }
   return null;

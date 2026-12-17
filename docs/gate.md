@@ -185,6 +185,25 @@ then escalated like any other call, because a controller may hold it for a perso
 it in-process would make that answer impossible to give. With the controller unreachable it refuses at
 the decision deadline.
 
+The request such a call is escalated with carries what the gate found (`localFindings`, protocol 21):
+every boundary rule that fired, not only the one the gate answers by, each with the reading it fired
+under. `git reset --hard HEAD~1 && git push origin main` names `git-reset-hard` and `git-push`, and a
+`PowerShell` command read both ways names each rule once per reading it fired in. The first is the rule
+the gate's own answer names. A finding is observation, never an instruction:
+
+- nothing the host does depends on it, the call is asked about exactly as it would be without it, and
+  the decider's answer is the answer;
+- the host sets it from its own gate alone, and removes one the request arrived with before anything is
+  asked, so an agent cannot hand the decider a finding;
+- a call the gate has no boundary in carries none, and a call the gate refuses locally is never asked
+  about, so it carries none either.
+
+An embedder's own gate yields no findings. They come from a gate `localGate()` built, which knows the
+readings it made (`localFindingsOf` in `src/gate/local.ts`). A `LocalGate` written by an embedder is a
+function this package cannot see inside, so the package cannot say which readings it made or which
+rules it applied, and a request it escalates carries no `localFindings`. A gate that wraps the
+package's yields none either.
+
 - It adds refusals and never removes one. No opinion returns `null` and the surrounding gate asks
   whoever it was going to ask. A locally-decided refusal is `refusal/<reason>`, and the fix for one
   lives with the embedder's policy.

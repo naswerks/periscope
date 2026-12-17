@@ -26,6 +26,11 @@
  * `windowsHide: true`, so the default path is correct. The trap is `spawnClaudeCodeProcess`: a
  * custom spawn function replaces that path entirely, and one written without `windowsHide`
  * reintroduces a flashing window on every spawn.
+ *
+ * Setters apply at the next turn. A model, permission mode, effort or thinking change is handed to the
+ * CLI when it is asked for, and what was measured is that the session's next turn ran with it
+ * (`docs/configuration.md` § Effort and § Thinking); whether a turn already running takes it was not, so
+ * the hello says the next turn (`CLAUDE_GATE_FACTS`).
  */
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type {

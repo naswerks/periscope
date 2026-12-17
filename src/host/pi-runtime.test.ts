@@ -43,6 +43,8 @@ test("pi's entry offers no permission mode, the thinking ladder as its efforts, 
     controlTier: { level: 'intercepted', degrades: [] },
     available: true,
     unavailableReason: null,
+    rewritesInput: true,
+    setterTiming: 'now',
   });
 });
 
