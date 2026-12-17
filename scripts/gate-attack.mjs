@@ -37,7 +37,7 @@ const load = async (dist) => ({
 });
 const A = await load(before);
 const B = await load(after);
-const reportsFindings = typeof B.shell.boundaryFindings === 'function';
+const reportsFindings = typeof B.local.localFindingsOf === 'function';
 
 const WORKSPACE = resolve('/gate-attack/workspace');
 const HOME = resolve('/gate-attack/home');

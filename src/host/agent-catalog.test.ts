@@ -390,6 +390,8 @@ const claudeEntryOver = (agent: HostAgent): HostAgentEntry => ({
   controlTier: { level: 'intercepted', degrades: [] },
   available: true,
   unavailableReason: null,
+  rewritesInput: true,
+  setterTiming: 'next-turn',
 });
 
 test('the first hello lists Claude in agents from the same read as agent, with its vocabularies and tier', async () => {

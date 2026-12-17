@@ -36,6 +36,7 @@ const UPDATE = process.env['PERISCOPE_UPDATE_CONTRACTS'] === '1';
  * named here that starts to is named by the pin, so this list stays the files that classify.
  */
 const CLASSIFYING = [
+  'call-decision.test.js',
   'codex-local.test.js',
   'command.test.js',
   'local-mcp.test.js',

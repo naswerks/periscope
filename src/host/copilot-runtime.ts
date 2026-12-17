@@ -34,6 +34,7 @@ import {
 } from './copilot-sdk.js';
 import type { CopilotMessage } from './copilot-wire.js';
 import { COPILOT_DELTA_EVENTS } from './copilot-wire.js';
+import { COPILOT_GATE_FACTS } from './copilot-gate.js';
 
 /** What the read at start found. */
 export interface CopilotRuntimeRead {
@@ -67,6 +68,8 @@ function copilotEntry(available: boolean, reason: string | null): HostAgentEntry
     controlTier: CONTROL_TIERS[COPILOT_RUNTIME],
     available,
     unavailableReason: reason === null ? null : bounded(reason, MAX_CONFIGURATION_VALUE_LENGTH),
+    rewritesInput: COPILOT_GATE_FACTS.rewritesInput,
+    setterTiming: COPILOT_GATE_FACTS.setterTiming,
   };
 }
 

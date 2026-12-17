@@ -8,6 +8,35 @@ removed export. The package version and the wire protocol version are separate n
 
 ## [Unreleased]
 
+Protocol 21, the window `[20, 21]`. Every member it adds is optional, and a version-20 controller reads
+what this build sends, each new member carried as an unknown key. No gate answer changes: a finding is
+observation, and the call it rides is asked about exactly as before.
+
+- Added: `localFindings` on the decision request. A shell call the host's own gate finds a boundary in is
+  still asked about. The request now names every boundary rule that fired, not only the first, each with
+  the reading it fired under (`posix`, `powershell` or `cmd`), the rule the gate answered by first.
+  - It is bounded at `MAX_LOCAL_FINDINGS` (32) findings and `MAX_LOCAL_FINDING_RULE_LENGTH` (64)
+    characters per rule.
+  - The host sets it from its own gate alone, and removes one the request arrived with.
+  - An embedder's own `LocalGate` yields none; `LocalGate`'s type is unchanged.
+  - The request is not negotiated, so a decider at any version is sent it.
+- Added: `rewritesInput` and `setterTiming` on each runtime entry of the hello. `rewritesInput` says
+  whether the runtime's gate runs an allow's rewritten input. `setterTiming` says when a model, mode,
+  effort or thinking change applies: `now` or `next-turn` (`SETTER_TIMINGS`).
+  - Claude: `true`, `next-turn`. Codex: `false`, `next-turn`. Qwen Code, Copilot and opencode: `false`,
+    `now`. pi: `true`, `now`.
+  - Each adapter states them once beside its gate (`CLAUDE_GATE_FACTS` and its five twins), and its gate
+    option reads the same statement. Claude's timing is the measured one: a change applies from the next
+    turn.
+  - A timing word this build does not declare is read, never refused.
+- Added: `MEMBER_FIRST_PROTOCOL` on `@naswerks/periscope/protocol`, the protocol each member newer than the
+  window's floor arrived in. `docs/protocol.md` marks each "From vN", and a pin holds the two together.
+- Added: `contracts/decision-requests/`, shipped in the package: decision requests as this build asks with
+  them, with findings and without, and three past a bound.
+- Changed: every wire vector re-approved at protocol 21, with three more: a hello whose runtime entries carry
+  the gate's facts, one with a timing word from a newer peer, and an outgoing one with an undeclared timing,
+  which is refused.
+
 - Added: `contracts/wire-schema.json`, shipped in the package. It holds the codec's schemas as JSON Schema
   (draft 2020-12, the input side: what `decode` accepts), each body schema by name, the dispatch a session
   body is checked by, and the list of checks no schema carries. A consumer in another language reads it in

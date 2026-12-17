@@ -35,6 +35,7 @@ export type {
   FileChangeKind,
   FragmentChannel,
   Frame,
+  AgentGateFacts,
   HostAgent,
   HostAgentEntry,
   HostAgentSkills,
@@ -66,6 +67,7 @@ export type {
   ReceiptPluginError,
   ReceiptSource,
   RunningTaskEntry,
+  SetterTiming,
   SessionCancel,
   SessionConfigure,
   SessionEnd,
@@ -205,9 +207,11 @@ export {
   MAX_WORKSPACE_FILE_BYTES,
   MAX_WORKSPACE_READ_BYTES,
   NOTICE_LEVELS,
+  MEMBER_FIRST_PROTOCOL,
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_MIN,
   RECEIPT_SOURCES,
+  SETTER_TIMINGS,
   SKILL_DELIVERIES,
   SKILL_NAMINGS,
   TASK_SETTLEMENTS,
@@ -316,10 +320,18 @@ export type {
   Decision,
   DecisionReading,
   DecisionRequest,
+  LocalFinding,
   ShellDialect,
   ToolKind,
 } from './gate/decision.js';
-export { SHELL_DIALECTS, TOOL_KINDS, describeRaw, readDecision } from './gate/decision.js';
+export {
+  MAX_LOCAL_FINDINGS,
+  MAX_LOCAL_FINDING_RULE_LENGTH,
+  SHELL_DIALECTS,
+  TOOL_KINDS,
+  describeRaw,
+  readDecision,
+} from './gate/decision.js';
 
 export type { EscalationOptions, EscalationResponse, EscalationTransport } from './gate/escalate.js';
 

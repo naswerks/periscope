@@ -1,0 +1,32 @@
+{
+  "name": "with-findings-two-readings",
+  "protocolVersion": 21,
+  "request": {
+    "toolName": "PowerShell",
+    "toolKind": "shell",
+    "shellDialect": "powershell",
+    "runtime": "claude",
+    "toolUseId": "toolu_1",
+    "toolInput": {
+      "command": "git push origin main"
+    },
+    "sessionId": "agent-session-1",
+    "sessionKey": "session-1",
+    "cwd": "/work/repo",
+    "agentId": null,
+    "agentType": null,
+    "localFindings": [
+      {
+        "rule": "git-push",
+        "reading": "posix"
+      },
+      {
+        "rule": "git-push",
+        "reading": "powershell"
+      }
+    ]
+  },
+  "expect": {
+    "valid": true
+  }
+}

@@ -1914,6 +1914,27 @@ const AUTHORED = {
         protocolRange: { min: PROTOCOL_VERSION_MIN, max: PROTOCOL_VERSION },
       }),
     },
+    // The twin of `link_hello.agents` at protocol 21: each runtime entry states what its gate holds.
+    {
+      name: 'link_hello.agents-gate-facts',
+      frame: control({
+        kind: 'link_hello',
+        protocolVersion: PROTOCOL_VERSION,
+        hostId: 'host-1',
+        capabilities: [],
+        cursors: [],
+        configuration: {
+          ...unsetHostConfiguration(),
+          agent: AGENT,
+          agents: [
+            { ...CLAUDE_ENTRY, rewritesInput: true, setterTiming: 'next-turn' },
+            { ...CODEX_ENTRY, rewritesInput: false, setterTiming: 'next-turn' },
+          ],
+        },
+        pendingRestart: [],
+        protocolRange: { min: PROTOCOL_VERSION_MIN, max: PROTOCOL_VERSION },
+      }),
+    },
     {
       name: 'link_hello.agents',
       frame: control({
@@ -2318,6 +2339,29 @@ const AUTHORED_MALFORMED: readonly AuthoredMalformed[] = [
           {
             ...CLAUDE_ENTRY,
             controlTier: { level: 'a-level-this-host-does-not-declare' as 'none', degrades: [] },
+          },
+        ],
+      },
+      pendingRestart: [],
+      protocolRange: { min: PROTOCOL_VERSION_MIN, max: PROTOCOL_VERSION },
+    }),
+    reason: 'frame-malformed',
+  },
+  {
+    name: 'refused.encode.undeclared-setter-timing',
+    frame: control({
+      kind: 'link_hello',
+      protocolVersion: PROTOCOL_VERSION,
+      hostId: 'host-1',
+      capabilities: [],
+      cursors: [],
+      configuration: {
+        ...unsetHostConfiguration(),
+        agents: [
+          {
+            ...CLAUDE_ENTRY,
+            rewritesInput: true,
+            setterTiming: 'a-timing-this-host-does-not-declare' as 'now',
           },
         ],
       },
@@ -2809,6 +2853,23 @@ const AUTHORED_WIRES: readonly AuthoredWire[] = [
       configuration: {
         ...unsetHostConfiguration(),
         agents: [{ ...CLAUDE_ENTRY, controlTier: { level: 'a-level-from-a-newer-peer', degrades: [] } }],
+      },
+      pendingRestart: [],
+      protocolRange: { min: PROTOCOL_VERSION_MIN, max: PROTOCOL_VERSION },
+    }),
+  ),
+  // Tolerance: a setter timing a newer peer adds, on a runtime entry.
+  asParsed(
+    'link_hello.agents-unknown-setter-timing',
+    controlWire({
+      kind: 'link_hello',
+      protocolVersion: PROTOCOL_VERSION,
+      hostId: 'host-1',
+      capabilities: [],
+      cursors: [],
+      configuration: {
+        ...unsetHostConfiguration(),
+        agents: [{ ...CLAUDE_ENTRY, rewritesInput: true, setterTiming: 'a-timing-from-a-newer-peer' }],
       },
       pendingRestart: [],
       protocolRange: { min: PROTOCOL_VERSION_MIN, max: PROTOCOL_VERSION },

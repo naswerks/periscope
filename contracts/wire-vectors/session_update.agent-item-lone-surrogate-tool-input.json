@@ -31,6 +31,6 @@
   },
   "frame": null,
   "name": "session_update.agent-item-lone-surrogate-tool-input",
-  "protocolVersion": 20,
+  "protocolVersion": 21,
   "wire": "{\"frame\":\"session\",\"sessionId\":\"session-1\",\"seq\":1,\"at\":\"2000-01-01T00:00:00.000Z\",\"payload\":{\"kind\":\"session_update\",\"body\":{\"update\":\"agent_item\",\"runtime\":\"claude\",\"item\":{\"kind\":\"tool_call\",\"itemId\":\"call-1\",\"turnId\":\"turn-1\",\"toolUseId\":\"call-1\",\"toolName\":\"Bash\",\"toolKind\":\"shell\",\"input\":{\"command\":\"echo \\ud83d\",\"\\udc00\":\"half a pair\"},\"truncated\":false},\"observedAt\":\"2000-01-01T00:00:00.000Z\"}}}"
 }

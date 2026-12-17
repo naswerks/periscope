@@ -26,6 +26,7 @@ import type {
 } from './frames.js';
 import {
   CACHE_TTLS,
+  SETTER_TIMINGS,
   COMPACTION_OUTCOMES,
   COMPACTION_STATUSES,
   COMPACTION_TRIGGERS,
@@ -64,7 +65,7 @@ import {
   TURN_SCOPES,
 } from './frames.js';
 import { MAX_WORKSPACE_ID_LENGTH } from '../core/workspace-id.js';
-import { TOOL_KINDS } from '../gate/decision.js';
+import { MAX_LOCAL_FINDINGS, MAX_LOCAL_FINDING_RULE_LENGTH, TOOL_KINDS } from '../gate/decision.js';
 import { agentItemBytes } from './item-budget.js';
 import { CONTROL_TIER_LEVELS } from '../state/model.js';
 
@@ -115,6 +116,8 @@ export const UNCARRIED_CHECKS = {
     'A frame or hello written carries only the control tier levels this build declares; one read may carry any.',
   'outbound-wire-api':
     "A frame or hello written carries only the endpoints' wire APIs this build declares; one read may carry any.",
+  'outbound-setter-timing':
+    'A hello or configure answer written carries only the setter timings this build declares; one read may carry any.',
   'outbound-skill-word':
     "A frame written carries only the runtimes' skill words this build declares; a frame read may carry any.",
 } as const satisfies Readonly<Record<string, string>>;
@@ -239,6 +242,10 @@ const hostAgentEntrySchema = z.looseObject({
   controlTier: controlTierSchema,
   available: z.boolean(),
   unavailableReason: z.string().max(MAX_CONFIGURATION_VALUE_LENGTH).nullable(),
+  // Protocol 21, each optional: a host one release behind omits them. The timing is read as a bounded word,
+  // so a newer host's word is carried; this host sends only the words it declares.
+  rewritesInput: z.boolean().optional(),
+  setterTiming: z.string().min(1).max(MAX_FACT_WORD_LENGTH).optional(),
 });
 
 const hostAgentsSchema = z.array(hostAgentEntrySchema).max(MAX_AGENT_ENTRIES);
@@ -275,6 +282,24 @@ const hostRepositorySchema = z.looseObject({
 });
 
 const hostRepositoriesSchema = z.array(hostRepositorySchema).max(MAX_REPOSITORIES + 1);
+
+/**
+ * The decision request a host sends its decider, as far as this codec checks it: the findings protocol 21
+ * added, bounded like every list the codec reads, each finding's reading one of the three. Every other
+ * member is the decider's to read and is left open here. Nothing decodes a request with this; it is the
+ * bound a decider holds the member to, published with the wire's schemas.
+ */
+export const decisionRequestSchema = z.looseObject({
+  localFindings: z
+    .array(
+      z.looseObject({
+        rule: z.string().min(1).max(MAX_LOCAL_FINDING_RULE_LENGTH),
+        reading: z.union([z.literal('posix'), z.literal('powershell'), z.literal('cmd')]),
+      }),
+    )
+    .max(MAX_LOCAL_FINDINGS)
+    .optional(),
+});
 
 const hostConfigurationSchema = z.looseObject({
   repositoryRoot: configurationValueSchema,
@@ -1128,6 +1153,7 @@ export const WIRE_SCHEMAS: Readonly<Record<string, z.ZodType>> = {
   hostAgent: hostAgentSchema,
   hostAgentEntry: hostAgentEntrySchema,
   hostEndpoint: hostEndpointSchema,
+  decisionRequest: decisionRequestSchema,
   ...BODY_SCHEMAS,
 };
 
@@ -1163,7 +1189,8 @@ export function encode(frame: Frame): Result<string> {
     uncarried('outbound-item-word', undeclaredItemWord(frame)) ??
     uncarried('outbound-tier-level', undeclaredTierLevel(frame)) ??
     uncarried('outbound-wire-api', undeclaredWireApi(frame)) ??
-    uncarried('outbound-skill-word', undeclaredSkillWord(frame));
+    uncarried('outbound-skill-word', undeclaredSkillWord(frame)) ??
+    uncarried('outbound-setter-timing', undeclaredSetterTiming(frame));
   if (undeclaredWord !== null) {
     return refuse(
       'frame-malformed',
@@ -1251,6 +1278,8 @@ export function hostAgentsProblem(agents: readonly HostAgentEntry[]): string | n
   const undeclared = uncarried('outbound-tier-level', undeclaredEntryLevel(agents));
   if (undeclared !== null)
     return `${undeclared.member} "${undeclared.value}" is not a level this host declares`;
+  const timing = uncarried('outbound-setter-timing', undeclaredEntryTiming(agents));
+  if (timing !== null) return `${timing.member} "${timing.value}" is not a setter timing this host declares`;
   const byteCount = utf8ByteLength(JSON.stringify(agents));
   if (uncarried('agents-list-bytes', byteCount > MAX_AGENT_CATALOG_BYTES)) {
     return `the runtimes list is ${byteCount} bytes as JSON, over the ${MAX_AGENT_CATALOG_BYTES} a hello gives it`;
@@ -1474,6 +1503,31 @@ function undeclaredEntryLevel(agents: readonly HostAgentEntry[] | null | undefin
     if (typeof tier !== 'object' || tier === null) continue;
     const level = (tier as { level?: unknown }).level;
     const undeclared = wordOutside(`agents.${index}.controlTier.level`, level, CONTROL_TIER_LEVELS);
+    if (undeclared !== null) return undeclared;
+  }
+  return null;
+}
+
+/** The first undeclared setter timing on an outgoing hello's or configure answer's runtime entries, else null. */
+function undeclaredSetterTiming(frame: Frame): UndeclaredWord | null {
+  if (frame.frame === 'control') {
+    return frame.payload.kind === 'link_hello'
+      ? undeclaredEntryTiming(frame.payload.configuration.agents)
+      : null;
+  }
+  const payload = frame.payload;
+  return payload.kind === 'host_configure_result'
+    ? undeclaredEntryTiming(payload.configuration.agents)
+    : null;
+}
+
+/** The first undeclared setter timing among a configuration's runtime entries, else null. Absent is no word. */
+function undeclaredEntryTiming(agents: readonly HostAgentEntry[] | null | undefined): UndeclaredWord | null {
+  if (!Array.isArray(agents)) return null;
+  for (const [index, entry] of (agents as readonly unknown[]).entries()) {
+    const timing = (entry as { setterTiming?: unknown } | null)?.setterTiming;
+    if (timing === undefined) continue;
+    const undeclared = wordOutside(`agents.${index}.setterTiming`, timing, SETTER_TIMINGS);
     if (undeclared !== null) return undeclared;
   }
   return null;

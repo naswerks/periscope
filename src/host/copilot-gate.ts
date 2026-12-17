@@ -70,6 +70,15 @@ import type {
   CopilotPreToolInput,
   CopilotPreToolOutput,
 } from './copilot-sdk.js';
+import type { AgentGateFacts } from '../control/frames.js';
+
+/**
+ * What this runtime's gate holds, stated once: its gate option reads `rewritesInput`, and its hello entry
+ * carries both.
+ * Copilot's hook can only let a call proceed or block it, so an allow that rewrites the input is refused.
+ * Setters apply now (`copilot-process.ts`): the model and the effort are each the runtime's own call.
+ */
+export const COPILOT_GATE_FACTS: AgentGateFacts = { rewritesInput: false, setterTiming: 'now' };
 
 /** The one permission mode this host admits on Copilot: every call asks. */
 export const COPILOT_ADMITTED_PERMISSION_MODE = 'manual';
@@ -483,7 +492,7 @@ export function createCopilotSessionGate(options: CopilotSessionGateOptions): Co
       decisionTimeoutMs: Math.max(1, options.decisionTimeoutMs - spentMs),
       holdAfterMs: Math.max(0, options.holdAfterMs - spentMs),
       // The rewrite lives only in the fail-open hook; the request can only approve or refuse the call asked.
-      canRewriteInput: false,
+      canRewriteInput: COPILOT_GATE_FACTS.rewritesInput,
     });
   const decideCall: CallDecision = decisionAfter(0);
 

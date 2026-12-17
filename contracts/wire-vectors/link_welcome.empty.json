@@ -7,13 +7,13 @@
     "at": "2000-01-01T00:00:00.000Z",
     "payload": {
       "kind": "link_welcome",
-      "protocolVersion": 20,
+      "protocolVersion": 21,
       "protocolRange": null,
       "capabilities": [],
       "cursors": []
     }
   },
   "name": "link_welcome.empty",
-  "protocolVersion": 20,
-  "wire": "{\"frame\":\"control\",\"at\":\"2000-01-01T00:00:00.000Z\",\"payload\":{\"kind\":\"link_welcome\",\"protocolVersion\":20,\"protocolRange\":null,\"capabilities\":[],\"cursors\":[]}}"
+  "protocolVersion": 21,
+  "wire": "{\"frame\":\"control\",\"at\":\"2000-01-01T00:00:00.000Z\",\"payload\":{\"kind\":\"link_welcome\",\"protocolVersion\":21,\"protocolRange\":null,\"capabilities\":[],\"cursors\":[]}}"
 }

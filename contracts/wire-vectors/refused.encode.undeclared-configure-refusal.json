@@ -29,6 +29,6 @@
     }
   },
   "name": "refused.encode.undeclared-configure-refusal",
-  "protocolVersion": 20,
+  "protocolVersion": 21,
   "wire": null
 }

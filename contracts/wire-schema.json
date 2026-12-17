@@ -49,6 +49,10 @@
       "id": "outbound-refusal-reason"
     },
     {
+      "checks": "A hello or configure answer written carries only the setter timings this build declares; one read may carry any.",
+      "id": "outbound-setter-timing"
+    },
+    {
       "checks": "A frame written carries only the runtimes' skill words this build declares; a frame read may carry any.",
       "id": "outbound-skill-word"
     },
@@ -122,7 +126,7 @@
       "update": "agent_fragment"
     }
   ],
-  "protocolVersion": 20,
+  "protocolVersion": 21,
   "schemas": {
     "agentFactsBody": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -293,6 +297,48 @@
               "type": "null"
             }
           ]
+        }
+      },
+      "type": "object"
+    },
+    "decisionRequest": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": {},
+      "properties": {
+        "localFindings": {
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "reading": {
+                "anyOf": [
+                  {
+                    "const": "posix",
+                    "type": "string"
+                  },
+                  {
+                    "const": "powershell",
+                    "type": "string"
+                  },
+                  {
+                    "const": "cmd",
+                    "type": "string"
+                  }
+                ]
+              },
+              "rule": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "reading"
+            ],
+            "type": "object"
+          },
+          "maxItems": 32,
+          "type": "array"
         }
       },
       "type": "object"
@@ -3916,6 +3962,9 @@
           "maxItems": 32,
           "type": "array"
         },
+        "rewritesInput": {
+          "type": "boolean"
+        },
         "runtime": {
           "maxLength": 64,
           "minLength": 1,
@@ -3932,6 +3981,11 @@
               "type": "null"
             }
           ]
+        },
+        "setterTiming": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
         },
         "unavailableReason": {
           "anyOf": [

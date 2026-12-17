@@ -95,8 +95,9 @@ envelope of four keys:
 - `schemas`: every schema by name. `frame` is a whole frame. `jsonValue` is the JSON value a body nests.
   `hostConfiguration`, `hostAgent`, `hostAgentEntry` and `hostEndpoint` are the hello's. The five a body's
   dispatch selects are `agentMessageRuntime`, `transitionControlTier`, `agentFactsBody`, `agentItemBody`
-  and `agentFragmentBody`, and one per fact and item kind is `fact.<kind>` and `item.<kind>`. A schema names
-  another by `$ref` to its bare name.
+  and `agentFragmentBody`, and one per fact and item kind is `fact.<kind>` and `item.<kind>`.
+  `decisionRequest` is the decision request a host posts to its decider, as far as the codec bounds it: its
+  `localFindings`, every other member left open. A schema names another by `$ref` to its bare name.
 - `dispatch`: the table `checkBody` reads, one row per body `update`. The schema cannot say it, because a
   body is checked inside a refinement the render drops. Each row has:
   - `update`, the body's `update`;
@@ -159,6 +160,18 @@ The cases are recorded, never typed. `src/pins/gate-vectors.test.ts` runs the ga
 
 A test that adds a command to the gate's tests adds a case at the next `npm run contracts:update`, and that
 diff is read like any other contract's.
+
+### The decision requests
+
+`contracts/decision-requests/` holds decision requests, which ride HTTP rather than the link, so they sit apart
+from the wire vectors. `src/pins/decision-requests.test.ts` writes them.
+
+- **Recorded.** Each call is decided through `createCallDecision` with the package's own local gate, and the
+  request the decider is asked with is written as it was received. One has no boundary and so no
+  findings; one fires two rules; one is read both ways; one arrived carrying a finding the host removed.
+- **Past a bound.** Three are written from a recorded one with one member past a bound (`refused.*`).
+- **Checked.** Each is held to its `expect.valid` by the codec's `decisionRequestSchema` and, through ajv,
+  by `decisionRequest` in the published schema.
 
 ## Mutation testing
 
