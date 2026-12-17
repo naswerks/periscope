@@ -6,7 +6,7 @@ for no wire or API change, minor for a protocol bump (the previous version stays
 minor), an agent SDK pin bump or an additive API, major for a wire change outside the window or a
 removed export. The package version and the wire protocol version are separate numbers.
 
-## [Unreleased]
+## [1.13.0] - 2026-12-17
 
 Protocol 21, the window `[20, 21]`. Every member it adds is optional, and a version-20 controller reads
 what this build sends, each new member carried as an unknown key. No gate answer changes: a finding is
