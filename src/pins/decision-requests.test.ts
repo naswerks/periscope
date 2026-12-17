@@ -1,6 +1,6 @@
 /**
  * Pin: `contracts/decision-requests/` holds decision requests as this build asks with them, and requests
- * past the bounds `decisionRequest` states in `contracts/wire-schema.json`.
+ * past the bounds `decisionRequest` states in the published wire schema.
  *
  * A decision request rides HTTP, not the link, so these sit apart from the wire vectors. The requests a
  * decider is asked with are recorded, never typed: each call is decided through `createCallDecision` with
@@ -19,6 +19,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { decisionRequestSchema } from '../control/codec.js';
+import { renderWireSchema } from '../control/wire-schema.js';
 import { PROTOCOL_VERSION } from '../control/frames.js';
 import { createCallDecision } from '../gate/call-decision.js';
 import type { DecisionRequest } from '../gate/decision.js';
@@ -167,8 +168,10 @@ test('a request with findings carries every rule, the first the one the gate ans
 });
 
 test('every request is held to its expectation by the codec and by the published schema', () => {
+  // The schema as the export renders it, which `wire-schema.test.ts` holds byte for byte to the file: read from
+  // the file, a run of `contracts:update` that rewrites both would race the rewrite.
   const published = (
-    JSON.parse(readFileSync(at('contracts/wire-schema.json'), 'utf8')) as {
+    JSON.parse(renderWireSchema(readFileSync(at('src/control/codec.ts'), 'utf8')).text) as {
       schemas: Record<string, Record<string, unknown>>;
     }
   ).schemas['decisionRequest'];
