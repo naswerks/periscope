@@ -261,6 +261,7 @@ index: const COMPACTION_SUBTYPES: readonly string[]
 index: const COMPACTION_TRIGGERS: readonly ["manual", "auto"]
 index: const COMPACTION_TYPES: readonly string[]
 index: const COMPACT_METADATA_KEY: "compact_metadata"
+index: const CONFIG_KEYS: readonly ["PERISCOPE_CONTROLLER_URL", "PERISCOPE_DECISION_URL", "PERISCOPE_HOST_ID", "PERISCOPE_WORKSPACE_ROOT", "PERISCOPE_REPOSITORY_ROOT", "PERISCOPE_REPOSITORY_ROOTS", "PERISCOPE_BRANCH_SCHEME", "PERISCOPE_WORKSPACE_KEY", "PERISCOPE_AGENT_HOME", "PERISCOPE_PLUGIN_DIRS", "PERISCOPE_CONTROLLER_ENV_KEYS", "PERISCOPE_MODEL_ENDPOINTS", "PERISCOPE_CODEX_BIN", "PERISCOPE_CODEX_HOME", "PERISCOPE_QWEN_BIN", "PERISCOPE_QWEN_HOME", "PERISCOPE_PI_BIN", "PERISCOPE_PI_HOME", "PERISCOPE_COPILOT_SDK", "PERISCOPE_COPILOT_HOME", "PERISCOPE_COPILOT_TOKEN_FILE", "PERISCOPE_OPENCODE_SDK", "PERISCOPE_OPENCODE_HOME", "PERISCOPE_AGENT_PROGRESS_SUMMARIES"]
 index: const CONTROL_EVENTS: readonly ["create_requested", "prompt_submitted", "interrupt_requested", "stop_requested", "permission_denied"]
 index: const CONTROL_TIERS: { readonly claude: { readonly level: "intercepted"; readonly degrades: readonly []; }; readonly codex: { readonly level: "intercepted-with-residual"; readonly degrades: readonly []; }; readonly "qwen-code": { readonly level: "intercepted-with-residual"; readonly degrades: readonly []; }; readonly pi: { readonly level: "intercepted"; readonly degrades: readonly []; }; readonly copilot: { readonly level: "intercepted-with-residual"; readonly degrades: readonly []; }; readonly opencode: { readonly level: "intercepted-with-residual"; readonly degrades: readonly []; }; }
 index: const CONTROL_TIER_LEVELS: readonly ["intercepted", "intercepted-with-residual", "cooperative", "none"]
@@ -340,6 +341,7 @@ index: const TRANSCRIPT_WHAT_PREFIX: "claude-transcript:"
 index: const TRANSITION_ENTRY_TYPE: "periscope.transition"
 index: const TURN_ITEM_STATUSES: readonly ["started", "completed", "interrupted", "failed"]
 index: const TURN_SCOPES: readonly ["turn", "step"]
+index: const WIRE_CONFIGURABLE_KEYS: readonly ["PERISCOPE_WORKSPACE_ROOT", "PERISCOPE_REPOSITORY_ROOT", "PERISCOPE_REPOSITORY_ROOTS", "PERISCOPE_BRANCH_SCHEME", "PERISCOPE_AGENT_HOME", "PERISCOPE_PLUGIN_DIRS", "PERISCOPE_CONTROLLER_URL", "PERISCOPE_DECISION_URL"]
 index: const WORKSPACE_PAGE_SIZE: 25
 index: const nodeWorkspaceEffects: WorkspaceEffects
 index: const systemClock: Clock
@@ -763,6 +765,7 @@ index: type Clock = { (): string }
 index: type CompactionListener = { (report: CompactionReport): void }
 index: type CompactionStatus = "started" | "ended"
 index: type CompactionTrigger = "manual" | "auto"
+index: type ConfigKey = "PERISCOPE_CONTROLLER_URL" | "PERISCOPE_DECISION_URL" | "PERISCOPE_HOST_ID" | "PERISCOPE_WORKSPACE_ROOT" | "PERISCOPE_REPOSITORY_ROOT" | "PERISCOPE_REPOSITORY_ROOTS" | "PERISCOPE_BRANCH_SCHEME" | "PERISCOPE_WORKSPACE_KEY" | "PERISCOPE_AGENT_HOME" | "PERISCOPE_PLUGIN_DIRS" | "PERISCOPE_CONTROLLER_ENV_KEYS" | "PERISCOPE_MODEL_ENDPOINTS" | "PERISCOPE_CODEX_BIN" | "PERISCOPE_CODEX_HOME" | "PERISCOPE_QWEN_BIN" | "PERISCOPE_QWEN_HOME" | "PERISCOPE_PI_BIN" | "PERISCOPE_PI_HOME" | "PERISCOPE_COPILOT_SDK" | "PERISCOPE_COPILOT_HOME" | "PERISCOPE_COPILOT_TOKEN_FILE" | "PERISCOPE_OPENCODE_SDK" | "PERISCOPE_OPENCODE_HOME" | "PERISCOPE_AGENT_PROGRESS_SUMMARIES"
 index: type ControlEventName = "permission_denied" | "create_requested" | "prompt_submitted" | "interrupt_requested" | "stop_requested"
 index: type ControlPayload = LinkHello | LinkWelcome | LinkAck | LinkPing | LinkPong | LinkBye
 index: type ControlPayloadKind = "link_hello" | "link_welcome" | "link_ack" | "link_ping" | "link_pong" | "link_bye"
@@ -836,6 +839,7 @@ index: type TransitionListener = { (transition: SessionTransition): void }
 index: type TurnItemStatus = "started" | "completed" | "failed" | "interrupted"
 index: type TurnScope = "turn" | "step"
 index: type Unsubscribe = { (): void }
+index: type WireConfigurableKey = "PERISCOPE_CONTROLLER_URL" | "PERISCOPE_DECISION_URL" | "PERISCOPE_WORKSPACE_ROOT" | "PERISCOPE_REPOSITORY_ROOT" | "PERISCOPE_REPOSITORY_ROOTS" | "PERISCOPE_BRANCH_SCHEME" | "PERISCOPE_AGENT_HOME" | "PERISCOPE_PLUGIN_DIRS"
 index: type ZodRawShape = {}
 mcp: const SUPPORTED_SCHEMA_TYPES: readonly ["string", "number", "integer", "boolean", "array", "object"]
 mcp: function isUsableToolName(name: string): boolean
@@ -907,6 +911,7 @@ protocol: const CAUSE_KINDS: readonly ["hook", "sdk-message", "control", "timeou
 protocol: const COMPACTION_OUTCOMES: readonly ["completed", "failed"]
 protocol: const COMPACTION_STATUSES: readonly ["started", "ended"]
 protocol: const COMPACTION_TRIGGERS: readonly ["manual", "auto"]
+protocol: const CONFIG_KEYS: readonly ["PERISCOPE_CONTROLLER_URL", "PERISCOPE_DECISION_URL", "PERISCOPE_HOST_ID", "PERISCOPE_WORKSPACE_ROOT", "PERISCOPE_REPOSITORY_ROOT", "PERISCOPE_REPOSITORY_ROOTS", "PERISCOPE_BRANCH_SCHEME", "PERISCOPE_WORKSPACE_KEY", "PERISCOPE_AGENT_HOME", "PERISCOPE_PLUGIN_DIRS", "PERISCOPE_CONTROLLER_ENV_KEYS", "PERISCOPE_MODEL_ENDPOINTS", "PERISCOPE_CODEX_BIN", "PERISCOPE_CODEX_HOME", "PERISCOPE_QWEN_BIN", "PERISCOPE_QWEN_HOME", "PERISCOPE_PI_BIN", "PERISCOPE_PI_HOME", "PERISCOPE_COPILOT_SDK", "PERISCOPE_COPILOT_HOME", "PERISCOPE_COPILOT_TOKEN_FILE", "PERISCOPE_OPENCODE_SDK", "PERISCOPE_OPENCODE_HOME", "PERISCOPE_AGENT_PROGRESS_SUMMARIES"]
 protocol: const CONTROL_TIER_LEVELS: readonly ["intercepted", "intercepted-with-residual", "cooperative", "none"]
 protocol: const COST_BASES: readonly ["list", "managed", "guessed", "provider-reported", "catalogue-estimated", "self-hosted", "unreported"]
 protocol: const DEFAULT_RUNTIME: "claude"
@@ -956,6 +961,7 @@ protocol: const TRANSCRIPT_PAGE_SIZE: 100
 protocol: const TRANSCRIPT_WHAT_PREFIX: "claude-transcript:"
 protocol: const TURN_ITEM_STATUSES: readonly ["started", "completed", "interrupted", "failed"]
 protocol: const TURN_SCOPES: readonly ["turn", "step"]
+protocol: const WIRE_CONFIGURABLE_KEYS: readonly ["PERISCOPE_WORKSPACE_ROOT", "PERISCOPE_REPOSITORY_ROOT", "PERISCOPE_REPOSITORY_ROOTS", "PERISCOPE_BRANCH_SCHEME", "PERISCOPE_AGENT_HOME", "PERISCOPE_PLUGIN_DIRS", "PERISCOPE_CONTROLLER_URL", "PERISCOPE_DECISION_URL"]
 protocol: const WORKSPACE_PAGE_SIZE: 25
 protocol: function agentFactsUpdate(fact: AgentFact, sourceId: string | null, observedAt?: string | null): SessionUpdate
 protocol: function agentFragmentDelta(runtime: string, channel: FragmentChannel, text: string, parentId: string | null): SessionDelta
@@ -1128,6 +1134,7 @@ protocol: type CauseEvent = "assistant" | "result" | "permission_denied" | "syst
 protocol: type CauseKind = "hook" | "refusal" | "control" | "sdk-message" | "timeout" | "process" | "agent-event"
 protocol: type CompactionStatus = "started" | "ended"
 protocol: type CompactionTrigger = "manual" | "auto"
+protocol: type ConfigKey = "PERISCOPE_CONTROLLER_URL" | "PERISCOPE_DECISION_URL" | "PERISCOPE_HOST_ID" | "PERISCOPE_WORKSPACE_ROOT" | "PERISCOPE_REPOSITORY_ROOT" | "PERISCOPE_REPOSITORY_ROOTS" | "PERISCOPE_BRANCH_SCHEME" | "PERISCOPE_WORKSPACE_KEY" | "PERISCOPE_AGENT_HOME" | "PERISCOPE_PLUGIN_DIRS" | "PERISCOPE_CONTROLLER_ENV_KEYS" | "PERISCOPE_MODEL_ENDPOINTS" | "PERISCOPE_CODEX_BIN" | "PERISCOPE_CODEX_HOME" | "PERISCOPE_QWEN_BIN" | "PERISCOPE_QWEN_HOME" | "PERISCOPE_PI_BIN" | "PERISCOPE_PI_HOME" | "PERISCOPE_COPILOT_SDK" | "PERISCOPE_COPILOT_HOME" | "PERISCOPE_COPILOT_TOKEN_FILE" | "PERISCOPE_OPENCODE_SDK" | "PERISCOPE_OPENCODE_HOME" | "PERISCOPE_AGENT_PROGRESS_SUMMARIES"
 protocol: type ControlPayload = LinkHello | LinkWelcome | LinkAck | LinkPing | LinkPong | LinkBye
 protocol: type ControlPayloadKind = "link_hello" | "link_welcome" | "link_ack" | "link_ping" | "link_pong" | "link_bye"
 protocol: type ControlTierLevel = "intercepted" | "intercepted-with-residual" | "cooperative" | "none"
@@ -1163,6 +1170,7 @@ protocol: type ToolKind = "shell" | "file_read" | "file_write" | "file_edit" | "
 protocol: type ToolResultStatus = "declined" | "completed" | "failed" | "blocked"
 protocol: type TurnItemStatus = "started" | "completed" | "failed" | "interrupted"
 protocol: type TurnScope = "turn" | "step"
+protocol: type WireConfigurableKey = "PERISCOPE_CONTROLLER_URL" | "PERISCOPE_DECISION_URL" | "PERISCOPE_WORKSPACE_ROOT" | "PERISCOPE_REPOSITORY_ROOT" | "PERISCOPE_REPOSITORY_ROOTS" | "PERISCOPE_BRANCH_SCHEME" | "PERISCOPE_AGENT_HOME" | "PERISCOPE_PLUGIN_DIRS"
 sessions: class HostedSession<M = SDKMessage> { new <M = SDKMessage>(): HostedSession<M>; configure: (change: SessionConfigureChange) => Promise<void>; degrade: (kind: SessionDegrade["kind"], detail: string) => void; degrades: readonly SessionDegrade[]; ended: SessionEnded; facts: HostedSessionFacts; id: string; interrupt: () => Promise<void>; observerCount: number; onDegrade: (listener: SessionDegradeListener) => Unsubscribe; onEnd: (listener: SessionEndListener) => Unsubscribe; onMessage: (listener: SessionListener<M>) => Unsubscribe; prompt: (text: string) => Result<void>; readonly runtime: string; state: SessionLifecycle; stop: (detail?: string) => void; whenLive: (timeoutMs: number) => Promise<Result<HostedSessionFacts>> }
 sessions: class SessionRegistry { new (options: SessionRegistryOptions): SessionRegistry; create: (request: SessionRequest) => Result<HostedSession>; get: (sessionId: string) => Result<HostedSession>; list: () => HostedSession[]; liveCount: number; open: (request: SessionRequest & { readonly prompt: string; }) => Promise<Result<HostedSession>>; provisioningCount: number; stop: (sessionId: string, detail?: string) => Result<void>; stopAll: (detail?: string) => void }
 sessions: const AGENT_SKILLS: { readonly claude: { readonly naming: "namespaced"; readonly delivery: "per-session"; }; readonly codex: { readonly naming: "namespaced"; readonly delivery: "per-process"; }; readonly "qwen-code": { readonly naming: "bare"; readonly delivery: "per-session"; }; readonly pi: { readonly naming: "bare"; readonly delivery: "per-session"; }; readonly copilot: { readonly naming: "bare"; readonly delivery: "per-session"; }; readonly opencode: { readonly naming: "bare"; readonly delivery: "per-session"; }; }

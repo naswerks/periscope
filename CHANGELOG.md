@@ -17,6 +17,10 @@ removed export. The package version and the wire protocol version are separate n
   the gate's own tests classify and each named shape, under each reading it was read in (POSIX, PowerShell,
   `cmd`). Each case has a stable id, its command, its reading, and the refusal's reason and boundary rule,
   or none. The cases are recorded from the tests as they run, never typed.
+- Added: `CONFIG_KEYS` and `WIRE_CONFIGURABLE_KEYS`, with their types `ConfigKey` and `WireConfigurableKey`,
+  on `@naswerks/periscope/protocol` and the main entry: every key a host's configuration takes, and the ones a
+  controller may set with `host_configure`. They live in `src/core/config-keys.ts` now; `src/host/config-file.ts`
+  re-exports them as before.
 
 ## [1.12.2] - 2026-12-16
 

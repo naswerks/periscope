@@ -282,6 +282,11 @@ export { REFUSAL_REASONS, isRefusalReason } from './core/refusal.js';
 
 export type { Result } from './core/result.js';
 
+// The keys a host's configuration takes and the ones a controller may set over the wire (`host_configure`),
+// so a controller that offers a runner's settings reads them here rather than typing them again.
+export type { ConfigKey, WireConfigurableKey } from './core/config-keys.js';
+export { CONFIG_KEYS, WIRE_CONFIGURABLE_KEYS } from './core/config-keys.js';
+
 // ---------------------------------------------------------------------------
 // The permission surface — the one thing a controller is required to implement, so the one thing
 // this subpath must be able to type.
