@@ -18,7 +18,15 @@
  * and, when the later build reports findings, when it asks about a boundary command without them, sends findings whose first rule is
  * not the rule its gate refused by, or passes on a `localFindings` member the request arrived with. Reading the diff of a change to the
  * gate is not this check: this check runs the change.
+ *
+ * The adapter arm drives the same shapes through each runtime's session gate as the host builds it: Claude's PreToolUse hook, Codex's
+ * and pi's hook channels, Qwen Code's `can_use_tool`, opencode's held shell call, and Copilot's hook, on the hook's one reading and
+ * on a request whose own arguments are the shape while its hook announced a status. Each is handed a local gate built with that
+ * runtime's options. It exits 1 when the two builds answer a call differently or ask the decider differently in any member but
+ * `localFindings`, and, on the later build, when a call the local gate finds a boundary in is asked about without its findings, with a
+ * first finding that is not the gate's rule, or when a call it finds none in carries some.
  */
+import { connect } from 'node:net';
 import { resolve, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
@@ -199,6 +207,370 @@ for (const shape of SHAPES) {
 process.stdout.write(
   `\n${SHAPES.length} shapes over ${GATES.length} gates, ${SHAPES.length * GATES.length} calls on each build; ` +
     `${reportsFindings ? 'the later build reports findings and they were checked' : 'the later build reports no findings, so none were checked'}; ` +
-    `moved: ${failures.length}\n`,
+    `moved: ${failures.length}\n\n`,
 );
-process.exit(failures.length === 0 ? 0 : 1);
+
+// ── The adapter arm: each shape through each runtime's session gate ──────────────────────────────────────────────────────────
+
+/** A build's session gates and what they need, or null for a build that has not all of them. */
+async function adapters(build) {
+  const at = (path) => import(pathToFileURL(join(build.dist, path)).href);
+  try {
+    return {
+      claude: await at('gate/gate.js'),
+      exchange: await at('gate/hook-exchange.js'),
+      kinds: await at('gate/tool-kind.js'),
+      codex: await at('host/codex-gate.js'),
+      pi: await at('host/pi-gate.js'),
+      qwen: await at('host/qwen-gate.js'),
+      opencode: await at('host/opencode-gate.js'),
+      copilot: await at('host/copilot-gate.js'),
+    };
+  } catch {
+    return null;
+  }
+}
+
+const TIMINGS = { decisionTimeoutMs: 5_000, holdAfterMs: 4_000 };
+const quiet = { onOutcome: () => undefined, onDegrade: () => undefined, onSpawnDegrades: () => undefined };
+/** The status a Copilot hook announces when the request under its id carries the shape. */
+const ANNOUNCED_STATUS = 'git status';
+
+/** The local gate a host builds for a session of `runtime` (`host.ts`), with this script's roots. */
+function hostLocalGate(build, runtime) {
+  const families = {
+    claude: {},
+    codex: { toolFamilies: build.local.CODEX_TOOL_FAMILIES, readsShellDialect: true, checksShellCwd: true },
+    pi: {
+      toolFamilies: build.local.PI_TOOL_FAMILIES,
+      readsShellDialect: true,
+      resolvesWritesAgainstCallCwd: true,
+    },
+    'qwen-code': {
+      toolFamilies: build.local.QWEN_TOOL_FAMILIES,
+      readsShellDialect: true,
+      checksShellDirectory: true,
+    },
+    opencode: {
+      toolFamilies: build.local.OPENCODE_TOOL_FAMILIES,
+      readsShellDialect: true,
+      checksShellCwd: true,
+      resolvesWritesAgainstCallCwd: true,
+    },
+    copilot: {
+      toolFamilies: build.local.COPILOT_TOOL_FAMILIES,
+      readsShellDialect: true,
+      resolvesWritesAgainstCallCwd: true,
+    },
+  }[runtime];
+  return build.local.localGate({
+    workspaceRoot: WORKSPACE,
+    resolve: (candidate) => resolve(WORKSPACE, candidate),
+    protectedPaths: PROTECTED,
+    home: HOME,
+    resolvesAgainstCallCwd: true,
+    ...families,
+  });
+}
+
+/** A decider that records each request it is asked with and allows it. */
+function recorder() {
+  const asked = [];
+  return {
+    asked,
+    decide: async (request) => {
+      asked.push(copy(request));
+      return { behavior: 'allow' };
+    },
+  };
+}
+
+/** Ask a hook channel about one call, as a runtime's hook process does; the answer's body, or null. */
+function askChannel(exchange, address, token, runtime, event) {
+  return new Promise((settle) => {
+    const socket = connect(address);
+    let answer = '';
+    socket.on('connect', () =>
+      socket.write(
+        `${JSON.stringify({ v: exchange.HOOK_EXCHANGE_VERSION, kind: 'decide', token, nonce: 'nonce', runtime, event })}\n`,
+      ),
+    );
+    socket.on('data', (chunk) => (answer += chunk.toString('utf8')));
+    socket.on('close', () => settle(exchange.readHookAnswer(answer.trim(), token, 'nonce')));
+    socket.on('error', () => settle(null));
+  });
+}
+
+/** A refusal's or deny's words, to its reason. */
+const wordOf = (text) =>
+  typeof text === 'string' ? text.slice(0, Math.max(0, text.indexOf(':'))) || text : '';
+const hookAnswer = (body) =>
+  body === null || typeof body !== 'object'
+    ? 'no answer'
+    : body.allow === true
+      ? 'allow'
+      : `refused ${wordOf(body.reason)}`;
+
+/**
+ * Each runtime's session gate, driven with one shape. Each answers what the runtime was told, and the requests its decider was
+ * asked with; `hooked` is the arguments Copilot's hook announced, when they are not the shape's.
+ */
+const SESSION_GATES = [
+  {
+    name: 'claude',
+    runtime: 'claude',
+    async drive(build, mods, command) {
+      const { asked, decide } = recorder();
+      const hooks = mods.claude.permissionHooks({
+        sessionKey: 'attack',
+        decide,
+        onOutcome: () => undefined,
+        localGate: hostLocalGate(build, 'claude'),
+        ...TIMINGS,
+      });
+      const output = await hooks.PreToolUse[0].hooks[0](
+        {
+          hook_event_name: 'PreToolUse',
+          session_id: 'attack',
+          transcript_path: join(WORKSPACE, 't.jsonl'),
+          cwd: WORKSPACE,
+          tool_name: 'Bash',
+          tool_input: { command },
+          tool_use_id: 'toolu_attack',
+        },
+        'toolu_attack',
+        { signal: new globalThis.AbortController().signal },
+      );
+      // An allow writes no decision unless the gate grants on allow, so the session's own permissions go on as before.
+      const specific = output.hookSpecificOutput ?? {};
+      const answer =
+        specific.permissionDecision === 'deny'
+          ? `refused ${wordOf(specific.permissionDecisionReason)}`
+          : String(specific.permissionDecision ?? 'no deny');
+      return { answer, asked };
+    },
+  },
+  {
+    name: 'codex',
+    runtime: 'codex',
+    async drive(build, mods, command) {
+      const { asked, decide } = recorder();
+      const gate = mods.codex.createCodexSessionGate({
+        sessionKey: 'attack',
+        cwd: WORKSPACE,
+        decide,
+        localGate: hostLocalGate(build, 'codex'),
+        ...TIMINGS,
+        hooksPath: join(WORKSPACE, 'codex-home', 'hooks.json'),
+        version: 'attack',
+        ...quiet,
+      });
+      try {
+        await gate.ready();
+        const body = await askChannel(
+          mods.exchange,
+          gate.env[mods.exchange.HOOK_CHANNEL_VARIABLE],
+          gate.env[mods.exchange.HOOK_TOKEN_VARIABLE],
+          'codex',
+          {
+            session_id: 'attack',
+            turn_id: 'turn-1',
+            cwd: WORKSPACE,
+            hook_event_name: 'PreToolUse',
+            model: 'attack',
+            permission_mode: 'default',
+            tool_name: 'Bash',
+            tool_input: { command },
+            tool_use_id: 'call_attack',
+          },
+        );
+        return { answer: hookAnswer(body), asked };
+      } finally {
+        gate.close();
+      }
+    },
+  },
+  {
+    name: 'pi',
+    runtime: 'pi',
+    async drive(build, mods, command) {
+      const { asked, decide } = recorder();
+      const gate = mods.pi.createPiSessionGate({
+        sessionKey: 'attack',
+        cwd: WORKSPACE,
+        decide,
+        localGate: hostLocalGate(build, 'pi'),
+        ...TIMINGS,
+        version: 'attack',
+        ...quiet,
+      });
+      try {
+        await gate.ready();
+        gate.identify('attack');
+        const body = await askChannel(mods.exchange, gate.address, gate.token, 'pi', {
+          toolName: 'bash',
+          toolCallId: 'call_attack',
+          input: { command },
+        });
+        return { answer: hookAnswer(body), asked };
+      } finally {
+        gate.close();
+      }
+    },
+  },
+  {
+    name: 'qwen-code',
+    runtime: 'qwen-code',
+    async drive(build, mods, command) {
+      const { asked, decide } = recorder();
+      const gate = mods.qwen.createQwenSessionGate({
+        sessionKey: 'attack',
+        cwd: WORKSPACE,
+        decide,
+        localGate: hostLocalGate(build, 'qwen-code'),
+        ...TIMINGS,
+        askRules: ['run_shell_command'],
+        ...quiet,
+        platform: 'linux',
+      });
+      gate.identify('attack');
+      gate.spawnedWith({ SHELL: '/bin/bash' });
+      const answered = await gate.decide(
+        {
+          subtype: 'can_use_tool',
+          tool_name: 'run_shell_command',
+          tool_use_id: 'call_attack',
+          input: { command },
+          permission_suggestions: null,
+          blocked_path: null,
+        },
+        new globalThis.AbortController().signal,
+      );
+      const response = answered.response ?? {};
+      const answer = response.behavior === 'allow' ? 'allow' : `refused ${wordOf(response.message)}`;
+      return { answer, asked };
+    },
+  },
+  {
+    name: 'opencode',
+    runtime: 'opencode',
+    async drive(build, mods, command) {
+      const { asked, decide } = recorder();
+      const gate = mods.opencode.createOpencodeSessionGate({
+        sessionKey: 'attack',
+        cwd: WORKSPACE,
+        decide,
+        localGate: hostLocalGate(build, 'opencode'),
+        ...TIMINGS,
+        servers: [],
+        ...quiet,
+      });
+      gate.identify('ses_attack');
+      gate.useShell('/bin/bash');
+      const answered = await gate.decideHeld({
+        tool: 'shell',
+        sessionID: 'ses_attack',
+        callId: 'call_attack',
+        input: { command },
+      });
+      const answer = answered.decision === 'once' ? 'allow' : `refused ${wordOf(answered.message)}`;
+      return { answer, asked };
+    },
+  },
+  ...[false, true].map((twoReadings) => ({
+    name: twoReadings ? "copilot, the request's own arguments" : "copilot, the hook's one reading",
+    runtime: 'copilot',
+    twoReadings,
+    async drive(build, mods, command) {
+      const { asked, decide } = recorder();
+      const gate = mods.copilot.createCopilotSessionGate({
+        sessionKey: 'attack',
+        cwd: WORKSPACE,
+        decide,
+        localGate: hostLocalGate(build, 'copilot'),
+        ...TIMINGS,
+        servers: [],
+        ...quiet,
+        probeId: () => 'attack',
+      });
+      const announced = twoReadings ? ANNOUNCED_STATUS : command;
+      gate.preToolUse({
+        sessionId: 'main',
+        toolCallId: 'call_attack',
+        toolName: 'bash',
+        toolArgs: { command: announced },
+        workingDirectory: WORKSPACE,
+      });
+      const answered = await gate.decide({
+        kind: 'hook',
+        toolCallId: 'call_attack',
+        toolName: 'bash',
+        toolArgs: { command },
+        hookMessage: mods.copilot.COPILOT_HOOK_REASON,
+        workingDirectory: WORKSPACE,
+      });
+      const answer = answered.kind === 'approve-once' ? 'allow' : `refused ${wordOf(answered.feedback)}`;
+      return { answer, asked };
+    },
+  })),
+];
+
+/**
+ * What the local gate a host builds answers for the request the decider was asked with: for Copilot's two readings, the hook's
+ * arguments, and the request's own when those raise nothing.
+ */
+function expectedLocal(build, gate, asked, command) {
+  const local = hostLocalGate(build, gate.runtime);
+  const bare = { ...asked };
+  delete bare.localFindings;
+  const first = local(copy(bare));
+  if (!gate.twoReadings || first !== null) return first;
+  return local({ ...copy(bare), toolInput: { command } });
+}
+
+const adapterFailures = [];
+const [adaptersA, adaptersB] = [await adapters(A), await adapters(B)];
+const ADAPTER_SHAPES = SHAPES.filter((shape) => shape.forged === undefined);
+if (adaptersA === null || adaptersB === null) {
+  process.stdout.write(
+    `the adapter arm did not run: the ${adaptersA === null ? 'earlier' : 'later'} build has not every session gate\n`,
+  );
+} else {
+  for (const shape of ADAPTER_SHAPES) {
+    for (const gate of SESSION_GATES) {
+      const a = await gate.drive(A, adaptersA, shape.command);
+      const b = await gate.drive(B, adaptersB, shape.command);
+      const label = `[${gate.name}] ${shape.name}`;
+      const problems = [];
+      if (a.answer !== b.answer) problems.push(`answered ${a.answer} before, ${b.answer} after`);
+      if (a.asked.length !== b.asked.length)
+        problems.push(`asked ${a.asked.length} times before, ${b.asked.length} after`);
+      else if (a.asked.some((request, i) => withoutFindings(request) !== withoutFindings(b.asked[i])))
+        problems.push('the decider was asked differently');
+      const askedB = b.asked[0] ?? null;
+      if (reportsFindings && askedB !== null) {
+        const sent = askedB.localFindings;
+        const local = expectedLocal(B, gate, askedB, shape.command);
+        if (local?.reason === 'shell-boundary-command') {
+          if (sent === undefined || sent.length === 0)
+            problems.push('a boundary command was asked about without its findings');
+          else if (sent[0].rule !== ruleOf(local))
+            problems.push(`the first finding is ${sent[0].rule}, the gate refused by ${ruleOf(local)}`);
+        } else if (sent !== undefined) {
+          problems.push('findings were sent for a call the gate found no boundary in');
+        }
+      }
+      const asked = askedB === null ? 'not asked' : `asked, findings ${shown(askedB.localFindings)}`;
+      process.stdout.write(`${problems.length === 0 ? 'held ' : 'MOVED'} ${label}: ${b.answer}; ${asked}\n`);
+      for (const problem of problems) {
+        process.stdout.write(`      ${problem}\n`);
+        adapterFailures.push(`${label}: ${problem}`);
+      }
+    }
+  }
+  process.stdout.write(
+    `\n${ADAPTER_SHAPES.length} shapes through ${SESSION_GATES.length} session gates, ` +
+      `${ADAPTER_SHAPES.length * SESSION_GATES.length} calls on each build; moved: ${adapterFailures.length}\n`,
+  );
+}
+process.exit(failures.length + adapterFailures.length === 0 ? 0 : 1);
