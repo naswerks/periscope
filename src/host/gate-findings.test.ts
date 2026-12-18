@@ -19,12 +19,23 @@ import {
   readHookAnswer,
 } from '../gate/hook-exchange.js';
 import type { LocalGate, LocalGateOptions } from '../gate/local.js';
-import { CODEX_TOOL_FAMILIES, COPILOT_TOOL_FAMILIES, PI_TOOL_FAMILIES, localGate } from '../gate/local.js';
+import {
+  CODEX_TOOL_FAMILIES,
+  COPILOT_TOOL_FAMILIES,
+  OPENCODE_TOOL_FAMILIES,
+  PI_TOOL_FAMILIES,
+  QWEN_TOOL_FAMILIES,
+  localGate,
+  mergedFindings,
+} from '../gate/local.js';
+import { MAX_LOCAL_FINDINGS } from '../gate/decision.js';
 import { codexShellDialect } from '../gate/tool-kind.js';
 import { createCodexSessionGate } from './codex-gate.js';
 import { COPILOT_HOOK_REASON, createCopilotSessionGate } from './copilot-gate.js';
+import { createOpencodeSessionGate } from './opencode-gate.js';
 import { nodePathResolver } from './paths.js';
 import { createPiSessionGate } from './pi-gate.js';
+import { createQwenSessionGate } from './qwen-gate.js';
 
 const WORK = process.platform === 'win32' ? 'C:/work/session' : '/work/session';
 const PUSH = ['git', 'push', 'origin', 'main'].join(' ');
@@ -232,4 +243,115 @@ test("copilot: a boundary shell call through its hook, on the hook's one reading
   gate.preToolUse(call.hooked);
   assert.deepEqual(await gate.decide(call.request as never), { kind: 'approve-once' });
   carriesTheFindings(asked, 'copilot');
+});
+
+test('regression: qwen-code: a boundary shell call through its session gate reaches the decider with what the local gate found', async () => {
+  const { decide, asked } = recording();
+  const gate = createQwenSessionGate({
+    sessionKey: 'k',
+    cwd: WORK,
+    decide,
+    localGate: hostGate({
+      toolFamilies: QWEN_TOOL_FAMILIES,
+      readsShellDialect: true,
+      checksShellDirectory: true,
+      resolvesAgainstCallCwd: true,
+    }),
+    ...TIMINGS,
+    askRules: ['run_shell_command'],
+    ...quiet,
+    platform: 'linux',
+  });
+  gate.identify('qwen-session');
+  gate.spawnedWith({ SHELL: '/bin/bash' });
+  const answered = await gate.decide(
+    {
+      subtype: 'can_use_tool',
+      tool_name: 'run_shell_command',
+      tool_use_id: 'call_1',
+      input: { command: PUSH },
+      permission_suggestions: null,
+      blocked_path: null,
+    },
+    new AbortController().signal,
+  );
+  assert.deepEqual(answered, { response: { behavior: 'allow' } });
+  carriesTheFindings(asked, 'qwen-code');
+});
+
+test("regression: opencode: a boundary shell call held at the server's pre-call hook reaches the decider with what the local gate found", async () => {
+  const { decide, asked } = recording();
+  const gate = createOpencodeSessionGate({
+    sessionKey: 'k',
+    cwd: WORK,
+    decide,
+    localGate: hostGate({
+      toolFamilies: OPENCODE_TOOL_FAMILIES,
+      readsShellDialect: true,
+      checksShellCwd: true,
+      resolvesAgainstCallCwd: true,
+      resolvesWritesAgainstCallCwd: true,
+    }),
+    ...TIMINGS,
+    servers: [],
+    ...quiet,
+  });
+  gate.identify('ses_main');
+  gate.useShell('/bin/bash');
+  const answered = await gate.decideHeld({
+    tool: 'shell',
+    sessionID: 'ses_main',
+    callId: 'call_1',
+    input: { command: PUSH },
+  });
+  assert.deepEqual(answered, { decision: 'once' });
+  carriesTheFindings(asked, 'opencode');
+});
+
+test('regression: copilot: a call whose request carries other arguments than its hook announced reaches the decider with what either reading found', async () => {
+  const { decide, asked } = recording();
+  const gate = copilotGate(decide);
+  // The hook announced a status; the request under its id pushes. The call is decided on the hook's arguments, and the
+  // host's own gate reads both, so the push is asked about and named.
+  const call = copilotCall('git status', PUSH);
+  gate.preToolUse(call.hooked);
+  assert.deepEqual(await gate.decide(call.request as never), { kind: 'approve-once' });
+  assert.deepEqual(asked[0]?.toolInput, { command: 'git status' }, "decided on the hook's arguments");
+  carriesTheFindings(asked, 'copilot');
+});
+
+test("copilot: both readings' rules are named, the hook's first, and a rule both readings find under one grammar is named once", async () => {
+  const { decide, asked } = recording();
+  const gate = copilotGate(decide);
+  const merge = ['gh', 'pr', 'merge', '5'].join(' ');
+  const call = copilotCall(PUSH, `${PUSH} && ${merge}`);
+  gate.preToolUse(call.hooked);
+  assert.deepEqual(await gate.decide(call.request as never), { kind: 'approve-once' });
+  assert.deepEqual(asked[0]?.localFindings, [
+    { rule: 'git-push', reading: 'posix' },
+    { rule: 'gh-pr-merge', reading: 'posix' },
+  ]);
+});
+
+test('the findings of several readings are each rule and reading once, the first reading first, and never past MAX_LOCAL_FINDINGS', () => {
+  // A real call cannot reach the cap: six boundary rules under at most three grammars is eighteen findings. Two readings
+  // of twenty distinct rules each stand in for a gate with more, so the cap's choice is held: the first reading is the
+  // one the gate's answer comes from, so all of its rules are kept, and the second reading's last ones are dropped.
+  const reading = (prefix: string): LocalFinding[] =>
+    Array.from({ length: 20 }, (_, i) => ({ rule: `${prefix}-${i}`, reading: 'posix' as const }));
+  const first = reading('first');
+  const second = reading('second');
+  const merged = mergedFindings([first, second]);
+  assert.equal(merged.length, MAX_LOCAL_FINDINGS, 'the merged list stops at the cap');
+  assert.deepEqual(merged.slice(0, 20), first, "the answer's reading's rules lead, all of them");
+  assert.deepEqual(
+    merged.slice(20),
+    second.slice(0, MAX_LOCAL_FINDINGS - 20),
+    'the next reading fills what is left',
+  );
+  assert.deepEqual(
+    mergedFindings([FOUND, FOUND, [{ rule: 'git-push', reading: 'powershell' }]]),
+    [...FOUND, { rule: 'git-push', reading: 'powershell' }],
+    'one rule found twice under one grammar is named once; under another grammar it is a finding of its own',
+  );
 });

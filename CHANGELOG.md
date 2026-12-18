@@ -6,6 +6,14 @@ for no wire or API change, minor for a protocol bump (the previous version stays
 minor), an agent SDK pin bump or an additive API, major for a wire change outside the window or a
 removed export. The package version and the wire protocol version are separate numbers.
 
+## [Unreleased]
+
+- Fixed: a boundary shell call in a Qwen Code or opencode session, and a Copilot call whose request carries other
+  arguments than its hook announced, was asked about without `localFindings`. Those gates ask the host's own gate through
+  a function of their own, and the findings were looked up by the host's gate alone. Each now sends what that gate found.
+  A Copilot call read both ways names what either reading found, the hook's first, each rule and reading once. No gate
+  answer changes, and the request is otherwise as before.
+
 ## [1.13.0] - 2026-12-17
 
 Protocol 21, the window `[20, 21]`. Every member it adds is optional, and a version-20 controller reads

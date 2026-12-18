@@ -52,6 +52,7 @@ import type { CallDecision } from '../gate/call-decision.js';
 import { createCallDecision } from '../gate/call-decision.js';
 import type { Decider, DecisionRequest, ShellDialect } from '../gate/decision.js';
 import type { LocalGate } from '../gate/local.js';
+import { wrappedLocalGate } from '../gate/local.js';
 import type { GateOutcome, TerminalOutcome } from '../gate/outcome.js';
 import {
   COPILOT_EXCLUDED_TOOLS,
@@ -474,11 +475,20 @@ export function createCopilotSessionGate(options: CopilotSessionGateOptions): Co
   // This host's own gate over both readings of a call whose request carries other arguments than its hook
   // announced: the hook's, which the call is decided on, and the request's own. Which of the two the runtime
   // then runs is not this host's to know, so a refusal of either refuses the call, and a difference that
-  // changes nothing the gate reads changes no answer.
+  // changes nothing the gate reads changes no answer. What the gate finds is what it finds in either reading,
+  // the hook's first.
   const bothReadings = (requested: unknown): LocalGate | undefined => {
     const local = options.localGate;
     if (local === undefined) return undefined;
-    return (request) => local(request) ?? local({ ...request, toolInput: requested ?? null });
+    const asRequested = (request: DecisionRequest): DecisionRequest => ({
+      ...request,
+      toolInput: requested ?? null,
+    });
+    return wrappedLocalGate(
+      local,
+      (request) => local(request) ?? local(asRequested(request)),
+      (request) => [request, asRequested(request)],
+    );
   };
 
   // The decision for a call that has already waited `spentMs` of its deadline, behind `local`.

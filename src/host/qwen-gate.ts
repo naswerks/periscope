@@ -37,7 +37,7 @@ import type { CallDecision } from '../gate/call-decision.js';
 import { createCallDecision } from '../gate/call-decision.js';
 import type { Decider, DecisionRequest, ShellDialect } from '../gate/decision.js';
 import type { LocalGate } from '../gate/local.js';
-import { shellDirectoryOf } from '../gate/local.js';
+import { shellDirectoryOf, wrappedLocalGate } from '../gate/local.js';
 import type { GateOutcome, TerminalOutcome } from '../gate/outcome.js';
 import { qwenShellDialect, qwenToolKind } from '../gate/tool-kind.js';
 import { QWEN_RUNTIME } from '../sessions/runtimes.js';
@@ -206,14 +206,15 @@ export function createQwenSessionGate(options: QwenSessionGateOptions): QwenSess
 
   // The CLI registers no tool the session's settings deny, so it asks about none. A request for one says
   // the deny is not in force: the call is refused by name before any other check, and before anyone is asked.
-  const localGate: LocalGate = (request) => {
+  // Every other call is the host's own gate's, and so is what that gate finds in it.
+  const localGate: LocalGate = wrappedLocalGate(options.localGate, (request) => {
     if (denied.has(request.toolName)) {
       const detail = `this session's settings deny ${request.toolName}, which is turned off in every session this host runs, and Qwen Code asked about a call to it all the same`;
       raise('qwen-ask-rules-not-active', `${detail}; the call is refused`, `denied:${request.toolName}`);
       return refusal('qwen-ask-rules-not-active', detail);
     }
     return options.localGate?.(request) ?? null;
-  };
+  });
 
   const decide: CallDecision = createCallDecision({
     decide: options.decide,
