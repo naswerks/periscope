@@ -1292,7 +1292,8 @@ runtime's shell is another. The call is asked about exactly as it would be witho
 decider's answer is the answer. The list holds at most `MAX_LOCAL_FINDINGS` (32) findings and each
 `rule` at most `MAX_LOCAL_FINDING_RULE_LENGTH` (64) characters; `decisionRequest` in
 `contracts/wire-schema.json` states the bound. The host sets the member from its own gate alone: one
-the request arrived with is removed before anything is asked.
+the request arrived with is removed before anything is asked. A session on any runtime this host drives
+sends it.
 
 The answer is the `Decision` above, as JSON, within the session's `decisionTimeoutMs`
 (`DEFAULT_DECISION_TIMEOUT_MS`, 50 s); a controller that holds a decision for a person keeps its

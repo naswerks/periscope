@@ -201,8 +201,12 @@ the gate's own answer names. A finding is observation, never an instruction:
 An embedder's own gate yields no findings. They come from a gate `localGate()` built, which knows the
 readings it made (`localFindingsOf` in `src/gate/local.ts`). A `LocalGate` written by an embedder is a
 function this package cannot see inside, so the package cannot say which readings it made or which
-rules it applied, and a request it escalates carries no `localFindings`. A gate that wraps the
-package's yields none either.
+rules it applied, and a request it escalates carries no `localFindings`. A gate an embedder writes
+around the package's yields none either. The runtime gates this package ships that ask its gate through
+a function of their own carry what it found: Qwen Code's, which refuses a tool its settings deny first;
+opencode's, which reads each path a request names; and Copilot's, which reads a call both ways when its
+request carries other arguments than its hook announced, and names what either reading found, the
+hook's first, each rule and reading once (`wrappedLocalGate` in `src/gate/local.ts`).
 
 - It adds refusals and never removes one. No opinion returns `null` and the surrounding gate asks
   whoever it was going to ask. A locally-decided refusal is `refusal/<reason>`, and the fix for one

@@ -53,6 +53,7 @@ import type { CallDecision } from '../gate/call-decision.js';
 import { createCallDecision } from '../gate/call-decision.js';
 import type { Decider, DecisionRequest } from '../gate/decision.js';
 import type { LocalGate } from '../gate/local.js';
+import { wrappedLocalGate } from '../gate/local.js';
 import type { GateOutcome, TerminalOutcome } from '../gate/outcome.js';
 import {
   OPENCODE_DENIED_TOOLS,
@@ -382,11 +383,12 @@ export function createOpencodeSessionGate(options: OpencodeSessionGateOptions): 
   };
 
   // The host's own gate, asked about each path the request names: a request about several files is checked
-  // file by file, and the decision request still carries the call's own input.
+  // file by file, and the decision request still carries the call's own input. A shell call is asked about as
+  // it is, so what the gate finds in it is the gate's own.
   const local: LocalGate | undefined =
     options.localGate === undefined
       ? undefined
-      : (request) => {
+      : wrappedLocalGate(options.localGate, (request) => {
           const gate = options.localGate;
           if (gate === undefined) return null;
           const asked = resourcesOf.get(request);
@@ -399,7 +401,7 @@ export function createOpencodeSessionGate(options: OpencodeSessionGateOptions): 
             if (refused !== null) return refused;
           }
           return asked.resources.length === 0 ? gate({ ...request, toolInput: {} }) : null;
-        };
+        });
 
   const decideCall: CallDecision = createCallDecision({
     decide: options.decide,

@@ -25,6 +25,7 @@
 import type { Refusal } from '../core/refusal.js';
 import { refusal } from '../core/refusal.js';
 import type { DecisionRequest, LocalFinding, ShellDialect } from './decision.js';
+import { MAX_LOCAL_FINDINGS } from './decision.js';
 import type { ParsedCommand } from './command.js';
 import type { JailOptions, PathResolver } from './jail.js';
 import {
@@ -258,6 +259,42 @@ export function localFindingsOf(
 ): readonly LocalFinding[] {
   if (gate === undefined) return [];
   return FINDINGS.get(gate)?.(request) ?? [];
+}
+
+/**
+ * A gate that answers by `wrapper` and finds what `inner` finds. A runtime's gate that asks the package's own gate through a
+ * function of its own (one that refuses a tool first, or reads each path a request names) is built through this, so the
+ * request it escalates still carries what the package's gate found. `readingsOf` names the requests the wrapper asks
+ * `inner` about for one call, in the order it asks them: the call itself unless the wrapper reads it more than one way.
+ * A gate this package did not build finds nothing, wrapped or not.
+ */
+export function wrappedLocalGate(
+  inner: LocalGate | undefined,
+  wrapper: LocalGate,
+  readingsOf: (request: DecisionRequest) => readonly DecisionRequest[] = (request) => [request],
+): LocalGate {
+  FINDINGS.set(wrapper, (request) =>
+    mergedFindings(readingsOf(request).map((reading) => localFindingsOf(inner, reading))),
+  );
+  return wrapper;
+}
+
+/**
+ * The findings of a call read more than one way, in the order the readings were made: each rule and reading once, and at
+ * most `MAX_LOCAL_FINDINGS`. A gate answers by the first reading that finds a boundary, so the readings before it found
+ * none, and its rules lead the list; a cap that bites drops the last reading's rules first.
+ */
+export function mergedFindings(readings: readonly (readonly LocalFinding[])[]): readonly LocalFinding[] {
+  const merged: LocalFinding[] = [];
+  const seen = new Set<string>();
+  for (const finding of readings.flat()) {
+    const key = `${finding.reading}\u0000${finding.rule}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(finding);
+    if (merged.length === MAX_LOCAL_FINDINGS) break;
+  }
+  return merged;
 }
 
 /**
