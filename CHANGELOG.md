@@ -6,7 +6,7 @@ for no wire or API change, minor for a protocol bump (the previous version stays
 minor), an agent SDK pin bump or an additive API, major for a wire change outside the window or a
 removed export. The package version and the wire protocol version are separate numbers.
 
-## [Unreleased]
+## [1.13.1] - 2026-12-18
 
 - Fixed: a boundary shell call in a Qwen Code or opencode session, and a Copilot call whose request carries other
   arguments than its hook announced, was asked about without `localFindings`. Those gates ask the host's own gate through
