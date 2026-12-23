@@ -221,6 +221,7 @@ function processRequest(dirs: Scratch, overrides: Partial<AgentProcessRequest> =
     systemPrompt: null,
     effort: null,
     permissionMode: null,
+    autoCompactWindow: null,
     ...overrides,
   };
 }

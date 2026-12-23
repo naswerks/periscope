@@ -43,6 +43,7 @@ function processRequest(overrides: Partial<AgentProcessRequest> = {}): AgentProc
     systemPrompt: null,
     effort: null,
     permissionMode: null,
+    autoCompactWindow: null,
     ...overrides,
   };
 }
@@ -553,6 +554,7 @@ test('the in-process members with no Codex meaning are refused by name, never dr
     ['spawn', { spawn: (() => undefined) as never }],
     ['settingSources', { settingSources: ['project'] }],
     ['forwardSubagentText', { forwardSubagentText: true }],
+    ['autoCompactWindow', { autoCompactWindow: 1_000_000 }],
     ['permissionMode', { permissionMode: 'acceptEdits' }],
     ['systemPrompt', { systemPrompt: { type: 'preset', preset: 'claude_code' } }],
   ];

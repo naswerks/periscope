@@ -25,6 +25,10 @@ The SDK ships no `PermissionResultDeny` type; the deny shape is
 
 - Every handler path returns an explicit `permissionDecision: 'deny'` on error. That is the
   difference between fail-closed and fail-open, not defensive style.
+- Every hook the gate decides through is registered `onFailure: 'block'`, so a failure no handler sees
+  (an answer the CLI rejects, a callback it could not reach) blocks the call as well. The SDK ends the
+  session at its start on a CLI that does not support it. No observing hook sets it: an observer that
+  failed would stop the work it only watches.
 - A recovery path must not use the thing that broke. `readRequest` is total and returns `null`
   rather than a filled-in default: an unnameable call is not an authorizable one, so it blocks. A
   catch that re-read the hook input would throw inside the catch when reading the input is what
@@ -34,6 +38,20 @@ The SDK ships no `PermissionResultDeny` type; the deny shape is
   redundancy, not the invariant. Validate such a control by which tests go red, never by how many.
 - An allow returns no opinion unless `grantOnAllow` is set (below). Without it the gate only ever
   adds a refusal, and allow output exists solely to carry `updatedInput`.
+
+## A skill's own shell commands
+
+A skill's text can carry shell commands the agent runs as it loads the skill, before the model reads a
+word of it. They are no tool call, so `PreToolUse` does not fire for them. `PreSkillShellCommand` does,
+and the gate answers it with the same per-call decision: the local gate, the decider under the host's
+deadline, the hold and one recorded outcome. The request is the shell call's, with `skillCommand` naming
+the skill and who started its load, so a `git push` inside a skill is held exactly as one the model asks
+for. Measured on Claude Code 2.1.357: with a `PreToolUse` hook that denied every call and no other, a
+skill's command ran; asked through its own hook, a denied one did not, and neither did one whose hook
+threw. `gate.live.test.ts` holds it.
+
+The event can only keep a command from running. An allow adds nothing, so it is effective whatever
+`grantOnAllow` says; an allow that rewrites the command is refused, because the event applies no rewrite.
 
 ## What an explicit allow skips
 
@@ -185,7 +203,7 @@ then escalated like any other call, because a controller may hold it for a perso
 it in-process would make that answer impossible to give. With the controller unreachable it refuses at
 the decision deadline.
 
-The request such a call is escalated with carries what the gate found (`localFindings`, protocol 21):
+The request such a call is escalated with carries what the gate found (`localFindings`):
 every boundary rule that fired, not only the one the gate answers by, each with the reading it fired
 under. `git reset --hard HEAD~1 && git push origin main` names `git-reset-hard` and `git-push`, and a
 `PowerShell` command read both ways names each rule once per reading it fired in. The first is the rule
@@ -440,9 +458,12 @@ decision. The host decides it with the same per-call decision a Claude call gets
 deadline, the hold, and one recorded outcome. Its three callers are Claude's `PreToolUse` callback, the
 hook channel, and Codex's approval channel.
 
-- **Two outputs, and nothing else.** Codex lets a call proceed whenever its hook fails: a timeout, a
-  crash, a non-zero exit, output it cannot parse, a shape it does not support (a bare allow, `ask`,
-  `continue: false`, a stop reason, an unknown key). So `periscope hook codex` (`src/bin/hook.ts`)
+- **Two outputs, and nothing else.** A hook fails when it times out, crashes, exits non-zero, or writes
+  output Codex cannot parse or does not support (a bare allow, `ask`, `continue: false`, a stop reason, an
+  unknown key). Periscope's is written with `onFailure: 'block'`, so a failure blocks the call; Codex's own
+  default lets it proceed. Measured on Codex 0.180.0 with a hook that exited 1, one that wrote a key Codex
+  does not know and one that ran past its timeout: each let the command run without the setting, and none
+  did with it. And the command does not lean on that: `periscope hook codex` (`src/bin/hook.ts`)
   writes either nothing (proceed) or a deny with a non-empty reason, and exits 0 and writes nothing to
   standard error on every path. It fails closed itself: no channel, a channel it cannot reach, an
   answer that does not verify, unreadable input, an error, or its own deadline each writes the deny.
@@ -487,14 +508,14 @@ hook channel, and Codex's approval channel.
   for a comment.
 - **The deadline order**: the host's decision deadline, then the hook's own
   (`PERISCOPE_HOOK_DEADLINE_MS`, the decision deadline plus `HOOK_DEADLINE_MARGIN_MS`), then the hook's
-  timeout in `hooks.json` (`CODEX_HOOK_TIMEOUT_SECONDS`), which Codex enforces and on which it goes on as if
-  the hook had allowed the call: the call runs where the session's mode asks no approval, and otherwise
-  reaches the approval channel, which the gate decides afresh. A Codex session whose decision deadline leaves no room inside the hook's is refused
+  timeout in `hooks.json` (`CODEX_HOOK_TIMEOUT_SECONDS`), which Codex enforces and on which it blocks the
+  call. A Codex session whose decision deadline leaves no room inside the hook's is refused
   `gate-deadlines-inverted`. `matcherTimeoutSeconds` does not apply to Codex.
 - **The residual, named as it happens** (`src/host/codex-gate-watch.ts`). Each is a degrade on the
   session's state lane, never a refusal: a call went on undecided, or the session lost a guarantee.
   `gate-hook-timed-out`, `gate-hook-unspawnable` and `gate-hook-output-rejected` (a hook run that
-  failed); `gate-hook-missing` (a call Codex started, or its hook let proceed, that the host never
+  failed and let its call proceed, which is seen only where another definition stands in periscope's
+  place: its own blocks, and that is recorded as a refusal); `gate-hook-missing` (a call Codex started, or its hook let proceed, that the host never
   decided); `gate-unhooked-call` (input written to a running command, a hosted web search, an image
   generation); `gate-approval-auto-reviewed`. Known when the session opens, and named in its opening
   tier: `gate-hook-foreign` (a hook periscope did not install would run), `gate-project-config-active`

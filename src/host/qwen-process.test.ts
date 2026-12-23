@@ -54,6 +54,7 @@ function processRequest(overrides: Partial<AgentProcessRequest> = {}): AgentProc
     systemPrompt: null,
     effort: null,
     permissionMode: null,
+    autoCompactWindow: null,
     ...overrides,
   };
 }
@@ -652,6 +653,7 @@ test('the request keys Qwen Code cannot honour are refused by name, and the ones
     [{ spawn: (() => undefined) as never }, /^spawn:/],
     [{ settingSources: ['project'] }, /^settingSources:/],
     [{ forwardSubagentText: true }, /^forwardSubagentText:/],
+    [{ autoCompactWindow: 1_000_000 }, /^autoCompactWindow: Qwen Code/],
     [{ permissionMode: 'dontAsk' }, /^permissionMode dontAsk:/],
     [{ thinking: { type: 'disabled' } }, /^thinking:/],
     [{ systemPrompt: { type: 'preset', preset: 'claude_code', append: 'x' } as never }, /^systemPrompt:/],

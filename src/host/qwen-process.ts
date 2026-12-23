@@ -144,6 +144,7 @@ export function qwenRequestProblem(request: AgentProcessRequest): string | null 
   }
   if (request.settingSources.length > 0)
     return "settingSources: Claude's settings tiers; Qwen Code's are the ones this host writes for the session";
+  if (request.autoCompactWindow !== null) return 'autoCompactWindow: Qwen Code compacts at a size of its own';
   if (request.forwardSubagentText)
     return "forwardSubagentText: Qwen Code reports a sub-agent's calls, not its conversation";
   const mode = request.permissionMode;

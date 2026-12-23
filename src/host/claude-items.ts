@@ -146,7 +146,10 @@ export const CLAUDE_ITEM_COVERAGE = {
   },
   'system/mirror_error': { handling: 'declined', note: `${NATIVE_ONLY}; a transcript store event` },
   'system/informational': { handling: 'declined', note: `${NATIVE_ONLY}; a message for an interactive user` },
-  'system/session_writes_lost': { handling: 'declined', note: `${NATIVE_ONLY}; a storage event` },
+  'system/session_writes_lost': {
+    handling: 'wired',
+    note: 'a notice (warning): what a later resume of this conversation will not have',
+  },
 } as const satisfies Readonly<Record<MessageDiscriminator, CoverageRow>>;
 
 /** Every content block kind an assistant message can carry, filled or declined. */
@@ -278,6 +281,8 @@ export class ClaudeItemFill implements ItemFill<SDKMessage> {
         return [compacted(message)];
       case 'system/api_retry':
         return [retried(message)];
+      case 'system/session_writes_lost':
+        return [writesLost(message)];
       case 'system/permission_denied': {
         const id = (message as { tool_use_id?: unknown }).tool_use_id;
         if (typeof id === 'string' && id !== '') this.#declined.add(id);
@@ -304,6 +309,8 @@ export class ClaudeItemFill implements ItemFill<SDKMessage> {
           text: block.text,
           final: null,
           truncated: false,
+          // The CLI's own word for a reply whose turn was interrupted or whose stream was lost.
+          ...((message as { aborted?: unknown }).aborted === true ? { aborted: true } : {}),
         });
       } else if (block.type === 'thinking') {
         items.push({
@@ -462,6 +469,23 @@ function retried(message: SDKMessage): NoticeItem {
     turnId: null,
     level: 'warning',
     text: `a model call failed${status}${error}${attempt}`,
+    truncated: false,
+  };
+}
+
+/** What the agent could not save as its process ended: lines of the conversation, or its own settings. */
+function writesLost(message: SDKMessage): NoticeItem {
+  const raw = message as { uuid?: unknown; error_code?: unknown; lost?: unknown };
+  const lost = Array.isArray(raw.lost) ? (raw.lost as unknown[]) : [];
+  const why = typeof raw.error_code === 'string' && raw.error_code !== '' ? ` (${raw.error_code})` : '';
+  return {
+    kind: 'notice',
+    itemId: typeof raw.uuid === 'string' ? raw.uuid : 'session_writes_lost',
+    turnId: null,
+    level: 'warning',
+    text: lost.includes('transcript')
+      ? `lines of this conversation were not saved${why}, so a later resume may miss part of it`
+      : `changes to the agent's own settings were not saved${why}`,
     truncated: false,
   };
 }

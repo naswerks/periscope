@@ -126,7 +126,7 @@
       "update": "agent_fragment"
     }
   ],
-  "protocolVersion": 21,
+  "protocolVersion": 22,
   "schemas": {
     "agentFactsBody": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -339,6 +339,29 @@
           },
           "maxItems": 32,
           "type": "array"
+        },
+        "outsideSandbox": {
+          "type": "boolean"
+        },
+        "skillCommand": {
+          "additionalProperties": {},
+          "properties": {
+            "invokedBy": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "skill": {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "skill",
+            "invokedBy"
+          ],
+          "type": "object"
         }
       },
       "type": "object"
@@ -848,6 +871,17 @@
                     "anyOf": [
                       {
                         "maxLength": 1000,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reason": {
+                    "anyOf": [
+                      {
+                        "maxLength": 64,
                         "type": "string"
                       },
                       {
@@ -1655,6 +1689,18 @@
                         {
                           "additionalProperties": {},
                           "properties": {
+                            "autoCompactWindow": {
+                              "anyOf": [
+                                {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "effort": {
                               "anyOf": [
                                 {
@@ -4349,6 +4395,9 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": {},
       "properties": {
+        "aborted": {
+          "type": "boolean"
+        },
         "final": {
           "type": [
             "boolean",

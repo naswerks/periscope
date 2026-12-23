@@ -6,6 +6,45 @@ for no wire or API change, minor for a protocol bump (the previous version stays
 minor), an agent SDK pin bump or an additive API, major for a wire change outside the window or a
 removed export. The package version and the wire protocol version are separate numbers.
 
+## [1.14.0] - 2026-12-23
+
+Agent SDK 0.3.357 (Claude Code 2.1.357) and Codex 0.180.0. Protocol 22, the window `[21, 22]`. Every member
+it adds is optional, and a version-21 controller reads what this build sends, each new member carried as an
+unknown key.
+
+- Added: `autoCompactWindow` on `session_new.request`, how large a Claude session's conversation may grow
+  before the agent compacts it. Claude Code is moving its own default for models that take a million tokens
+  to about 400,000 in stages; a controller that wants the whole window states it. Stated, it outranks
+  every settings file, and the agent no longer compacts sooner because the conversation sits idle
+  (`idleCompaction`). Refused on another runtime, and on a named endpoint, which states its own.
+- Added: a skill's own shell commands are decided by the gate. The agent runs them as it loads the skill, and
+  no tool-call hook fires for them, so until now no gate saw them. The decision request names the skill and
+  who started its load (`skillCommand`). A skill whose text pushes, for one, is now held for your decider.
+- Changed: a gate that fails blocks the call. Each hook this host decides through is registered to block when
+  it fails, on Claude and on Codex. On Codex a hook that timed out, could not start or wrote what Codex
+  rejects used to let its call proceed; the call is now blocked and recorded as a refusal.
+- Changed: a command Codex asks to run again without its sandbox is decided fresh, never answered from the
+  decision for its first attempt. The request says so (`outsideSandbox`).
+- Added: a transition names who stopped a turn (the `Interrupt` hook): a person or a client, another session,
+  or the system.
+- Added: `reason` on a settled task that a resumed process closed, and how long a shell task ran, as its
+  `usage`.
+- Added: `aborted` on an `agent_text` item whose reply broke off, and a notice when the agent could not save
+  lines of its conversation.
+- Added: a result for an agent that never started names the reason the agent gave.
+- Changed: a permission mode the agent did not take is refused `session-configure-failed`, naming the mode in
+  effect.
+- Changed: the host's settings and a session's MCP servers reach Claude over stdin, so a server's headers are
+  on no command line. **A custom `spawn` must run Claude Code 2.1.327 or later.**
+- Changed: the environment floor holds 29 more names Claude Code reads: its other credentials, its home
+  (`CLAUDE_CONFIG_DIR`), where its service calls go, and what runs around every shell command (`BASH_ENV`,
+  `CLAUDE_CODE_SHELL_PREFIX`, `CLAUDE_ENV_FILE`). **A host whose `PERISCOPE_CONTROLLER_ENV_KEYS` names one
+  refuses to start, naming it**, and a session whose repository settings set one is refused
+  `settings-route-refused`.
+- Fixed: a subagent's compaction was reported as the session's, in a `compaction` fact and in its state. The
+  subagent's conversation is its own, so neither says anything of it now.
+- **An operator offering Codex installs 0.180.0**: any other version is listed unavailable.
+
 ## [1.13.1] - 2026-12-18
 
 - Fixed: a boundary shell call in a Qwen Code or opencode session, and a Copilot call whose request carries other

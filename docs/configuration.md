@@ -221,9 +221,21 @@ mid-session.
   the three.
 - A fixed budget (`{ type: 'enabled' }`) is refused by name.
 
-**Plugins.** Plugins reach the agent over stdin, not as one command-line flag each, so several
-directories stay clear of the Windows command-line limit. A custom `spawn` must run a CLI of 2.1.261
-or later.
+**The context window.** `session_new.request.autoCompactWindow` says how large the conversation may grow
+before the agent compacts it. The host states it in the settings it composes for the session, which outrank
+every settings file, so the session runs at that size on any machine. Left out, the agent's own default
+stands: `/autocompact` and `autoCompactWindow` in a settings file move it, and so may a release of the
+agent, whose default for a model is not always the model's whole window. A controller that wants the whole
+window states it. Beside a stated size the host turns off `idleCompaction`, with which the agent compacts a
+long conversation that sits idle, or as it resumes after its prompt cache expired, well before that size.
+
+**What reaches the agent over stdin.** The host's settings, the session's MCP servers and its plugins, never
+as command-line flags. A server's headers and environment can hold a credential, and a command line is
+readable by other processes on the machine; and several plugin directories stay clear of the Windows
+command-line limit. The session ends at its start if the agent does not confirm the settings. A custom
+`spawn` must run a CLI of 2.1.327 or later.
+
+**Plugins.**
 
 - The agent names a directory that did not load in its init message's `plugin_errors`, with its path
   (type `path-not-found` for a missing one).
@@ -440,8 +452,8 @@ A host offers Codex beside Claude when `PERISCOPE_CODEX_BIN` and `PERISCOPE_CODE
 Then a `session_new` naming `runtime: "codex"` runs Codex's app-server in the session's directory,
 and the hello's `agents` lists Codex after Claude ([the wire protocol](protocol.md)).
 
-- **The version is pinned.** This release runs Codex 0.169.0 (`CODEX_PINNED_VERSION`). Install that
-  version (`npm install -g @openai/codex@0.169.0`, or the release's native binary) and point
+- **The version is pinned.** This release runs Codex 0.180.0 (`CODEX_PINNED_VERSION`). Install that
+  version (`npm install -g @openai/codex@0.180.0`, or the release's native binary) and point
   `PERISCOPE_CODEX_BIN` at it. A binary that reports another version, or none, is listed unavailable
   with the path, the version it reports and the version pinned; the host still starts, and a session
   naming `codex` is refused `runtime-unavailable` with that reason. Nothing installs or updates it.
@@ -823,7 +835,7 @@ that declares model endpoints prints `[endpoints] 2 model endpoint(s) declared: 
 only, and `[endpoint] deepseek: default listed and not mapped` for an agent alias an endpoint lists as
 a model without mapping it, which a session naming it is refused (`model-endpoint-mismatch`), and
 `[endpoint] gateway: open-coder with no window` for a model an endpoint Codex reaches lists with no
-window of its own and no `contextWindow`. A host offering Codex prints `[codex] codex 0.169.0, 6
+window of its own and no `contextWindow`. A host offering Codex prints `[codex] codex 0.180.0, 6
 model(s) in the hello, control tier intercepted-with-residual`, or `[codex] codex is listed
 unavailable` with the reason, and then whether
 periscope's hook was written to the runner's home and answered its probe. A host offering Qwen Code

@@ -186,6 +186,7 @@ export function opencodeRequestProblem(request: AgentProcessRequest): string | n
   if (request.strictMcpConfig === false) {
     return "strictMcpConfig: an opencode session attaches the session's servers alone; project configuration stays off";
   }
+  if (request.autoCompactWindow !== null) return 'autoCompactWindow: opencode compacts at a size of its own';
   if (request.fork && request.resume === null) return 'fork: a fork names the session it forks in resume';
   const mode = request.permissionMode;
   if (mode !== null && !(OPENCODE_PERMISSION_MODES as readonly string[]).includes(mode)) {

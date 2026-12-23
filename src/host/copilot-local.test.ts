@@ -200,6 +200,7 @@ function processRequest(cwd: string, overrides: Partial<AgentProcessRequest> = {
     systemPrompt: null,
     effort: null,
     permissionMode: null,
+    autoCompactWindow: null,
     ...overrides,
   };
 }

@@ -31,7 +31,7 @@ export interface CoverageRow {
 }
 
 /**
- * All 33 hook events. 19 wired, 14 declined.
+ * All 35 hook events. 20 wired, 15 declined.
  *
  * `PreToolUse` appears here as an observation only. The permission decision is a separate
  * concern with a separate handler; `HookCallbackMatcher.hooks` is an array and the SDK runs every
@@ -70,6 +70,11 @@ export const HOOK_COVERAGE = {
     note: 'state -> errored, carrying the SDKAssistantMessageError. Never collapsed into Stop: a turn that broke is not a turn that finished.',
   },
 
+  Interrupt: {
+    handling: 'wired',
+    note: 'who stopped the turn, and why: a person or a client, another session, or the system. A turn that was running is `interrupted`; one the controller stopped is already, and this adds the who. It names a why nothing else carries: the result that follows says only that the turn was cut short.',
+  },
+
   // --- wired: session lifecycle --------------------------------------------
   SessionStart: {
     handling: 'wired',
@@ -97,11 +102,11 @@ export const HOOK_COVERAGE = {
   // --- wired: compaction ----------------------------------------------------
   PreCompact: {
     handling: 'wired',
-    note: 'opens a `compacting` entry, carrying trigger (manual | auto).',
+    note: "opens a `compacting` entry, carrying trigger (manual | auto). A subagent's, which names it, does not: its conversation is its own.",
   },
   PostCompact: {
     handling: 'wired',
-    note: 'closes the `compacting` entry.',
+    note: "closes the `compacting` entry; not a subagent's.",
   },
 
   // --- wired: the model -----------------------------------------------------
@@ -182,6 +187,10 @@ export const HOOK_COVERAGE = {
   MessageDisplay: {
     handling: 'declined',
     note: "one flush of an assistant message, indexed per delta. The highest-volume event in the set and pure content — the streaming layer's lane, not the state model's.",
+  },
+  PreSkillShellCommand: {
+    handling: 'declined',
+    note: "a skill's own shell command, about to run as the skill loads. Declined as an observation: it is no tool call, so it opens no entry a PostToolUse would close. It is answered, by the permission gate, whose outcome is the record: a command it refused is a transition naming why.",
   },
   PreModelSwitch: {
     handling: 'declined',

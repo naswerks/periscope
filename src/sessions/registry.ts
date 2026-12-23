@@ -157,6 +157,11 @@ export interface SessionRequest {
   /** The permission mode. Defaults to the SDK's own. See `CLI_PARITY_OPTION_KEYS`. */
   readonly permissionMode?: PermissionMode;
   /**
+   * How large the conversation may grow before the agent compacts it, in tokens. Defaults to the agent's
+   * own, which its settings files may set. Claude's alone; see `AUTO_COMPACT_WINDOW_RANGE`.
+   */
+  readonly autoCompactWindow?: number;
+  /**
    * The runtime the session runs on, by name. Absent is `DEFAULT_RUNTIME`; read it with `runtimeOf`.
    * It picks what the composer attaches to the session (its fact lift, its control tier, the runtime
    * its decision requests name) and never reaches the agent process.
@@ -408,6 +413,7 @@ export class SessionRegistry {
       systemPrompt: request.systemPrompt ?? null,
       effort: request.effort ?? null,
       permissionMode: request.permissionMode ?? null,
+      autoCompactWindow: request.autoCompactWindow ?? null,
       // The untrusted-workspace condition is reported here and nowhere else in the SDK, so the
       // callback is wired on every start rather than only when it is expected.
       onStderr: (data: string) => {

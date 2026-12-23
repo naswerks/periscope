@@ -48,7 +48,7 @@ import type {
   UsageSampleFact,
 } from '../control/frames.js';
 import { factText } from '../control/fact-text.js';
-import { DEFAULT_RUNTIME, TASK_SETTLEMENTS } from '../control/frames.js';
+import { DEFAULT_RUNTIME, MAX_FACT_WORD_LENGTH, TASK_SETTLEMENTS } from '../control/frames.js';
 import { fitTasks } from '../control/tasks-budget.js';
 import type { Ticker } from '../core/time.js';
 import { systemTicker } from '../core/time.js';
@@ -189,9 +189,10 @@ export class ClaudeFactLift implements FactLift {
           toolUseId: message.tool_use_id,
           summary: message.summary,
           usage: message.usage,
+          ranForMs: message.duration_ms,
           outputFile: message.output_file,
         });
-        this.#settle(message.task_id, message.status);
+        this.#settle(message.task_id, message.status, message.task_type, message.reason);
         this.#edges = this.#edges.filter((edge) => edge.taskId !== message.task_id);
         this.#tasksIfChanged(facts);
       }
@@ -310,15 +311,18 @@ export class ClaudeFactLift implements FactLift {
 
   /**
    * A task ended, as `status` says: the settled set takes it, with the type it started with where this
-   * lift saw it start. A status this build does not know is not stated.
+   * lift saw it start. A task a resumed process closed was started by another, so its type, and why it was
+   * closed, are what the message says. A status this build does not know is not stated.
    */
-  #settle(taskId: string, status: string): void {
+  #settle(taskId: string, status: string, closedType?: unknown, reason?: unknown): void {
     if (taskId === '' || !(TASK_SETTLEMENTS as readonly string[]).includes(status)) return;
     const started = [...this.#edges, ...this.#level].find((task) => task.taskId === taskId);
+    const why = wordOrNull(reason);
     const entry: SettledTaskEntry = {
       taskId,
-      type: started === undefined || started.type === '' ? null : started.type,
+      type: started === undefined || started.type === '' ? wordOrNull(closedType) : started.type,
       status: status as TaskSettlement,
+      ...(why === null ? {} : { reason: why }),
       ...this.#reports.get(taskId),
     };
     this.#settled = [...this.#settled.filter((task) => task.taskId !== taskId), entry];
@@ -328,17 +332,25 @@ export class ClaudeFactLift implements FactLift {
   /**
    * What one task message reported of task `taskId`, kept for its entries: each member the message
    * carried replaces the one kept, and a member it did not carry leaves the kept one as it was. Text is
-   * cut at its bound, and a usage that is not three whole counts is not kept.
+   * cut at its bound, and a usage that is not three whole counts is not kept. A shell command reports how
+   * long it ran and no usage beside it, so that time alone is its usage.
    */
   #report(
     taskId: string,
-    reported: { toolUseId?: unknown; summary?: unknown; usage?: unknown; outputFile?: unknown },
+    reported: {
+      toolUseId?: unknown;
+      summary?: unknown;
+      usage?: unknown;
+      ranForMs?: unknown;
+      outputFile?: unknown;
+    },
   ): void {
     if (typeof taskId !== 'string' || taskId === '') return;
     const kept = this.#reports.get(taskId) ?? {};
     const toolUseId = textOrNull(reported.toolUseId);
     const summary = textOrNull(reported.summary);
-    const usage = taskUsageOf(reported.usage);
+    const ranForMs = wholeOrNull(reported.ranForMs);
+    const usage = taskUsageOf(reported.usage) ?? (ranForMs === null ? null : { durationMs: ranForMs });
     const outputFile = textOrNull(reported.outputFile);
     this.#reports.set(taskId, {
       ...kept,
@@ -608,4 +620,10 @@ function fragmentOf(message: Extract<SDKMessage, { type: 'stream_event' }>): Age
 /** A non-empty string, else null: an empty or absent value states nothing. */
 function textOrNull(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
+}
+
+/** `value` as a fact's word; null for anything a fact cannot carry as one. */
+function wordOrNull(value: unknown): string | null {
+  const word = textOrNull(value);
+  return word === null || word.length > MAX_FACT_WORD_LENGTH ? null : word;
 }

@@ -118,6 +118,7 @@ test("the hooks file keeps every hook that is not periscope's, and replaces an e
         commandWindows: lines.windows,
         timeout: CODEX_HOOK_TIMEOUT_SECONDS,
         async: false,
+        onFailure: 'block',
       },
     ],
   });

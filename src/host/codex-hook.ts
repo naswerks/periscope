@@ -164,6 +164,9 @@ export function codexHooksFile(existing: unknown, lines: CodexHookLines): JsonOb
         commandWindows: lines.windows,
         timeout: CODEX_HOOK_TIMEOUT_SECONDS,
         async: false,
+        // A hook that times out, cannot start or answers what Codex rejects blocks the call. Without it Codex
+        // goes on as if the hook had allowed one.
+        onFailure: 'block',
       },
     ],
   };

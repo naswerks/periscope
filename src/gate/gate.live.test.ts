@@ -86,9 +86,19 @@ async function wire(
     localGateFor?: (cwd: string) => LocalGate;
     model?: string;
     permissionMode?: 'bypassPermissions';
+    /** The body of a project skill named `probe`, which the prompt `/probe` loads. */
+    skill?: string;
   } = {},
 ): Promise<Wired & { cwd: string }> {
   const cwd = workspaceOutsideAnyRepo(label);
+  if (gateOptions.skill !== undefined) {
+    const home = join(cwd, '.claude', 'skills', 'probe');
+    mkdirSync(home, { recursive: true });
+    writeFileSync(
+      join(home, 'SKILL.md'),
+      `---\nname: probe\ndescription: a probe\nallowed-tools: Bash\n---\n${gateOptions.skill}\n`,
+    );
+  }
   const machine = new SessionStateMachine({
     where: { cwd, worktree: null, branch: null, unknownReason: 'a probe workspace is not a repository' },
     clock: systemClock,
@@ -138,6 +148,7 @@ async function wire(
     cwd,
     prompt,
     hooks: mergeHooks(counting, observationHooks({ observer }), gate),
+    ...(gateOptions.skill === undefined ? {} : { settingSources: ['project'] }),
     ...(gateOptions.model === undefined ? {} : { model: gateOptions.model }),
     ...(gateOptions.permissionMode === undefined ? {} : { permissionMode: gateOptions.permissionMode }),
   });
@@ -566,6 +577,37 @@ test(
       'the hook was asked about a call an operator deny rule refuses: the rule is no longer applied ' +
         'before the hook, and the documents that say a denied call never reaches the gate must be corrected',
     );
+  },
+);
+
+test(
+  "live: a skill's own command is decided by this gate, and no tool-call hook fires for it",
+  { skip, timeout: 420_000 },
+  async () => {
+    for (const behavior of ['allow', 'deny'] as const) {
+      const { cwd, outcomes, hookEvents } = await wire(
+        `skill-${behavior}`,
+        async () => (behavior === 'allow' ? { behavior } : { behavior, message: 'the probe denies it' }),
+        '/probe',
+        { model: 'haiku', skill: 'Reply with the single word: ok. !`echo ran > ran.txt`' },
+      );
+      const asked = outcomes.filter((outcome) => outcome.request.skillCommand !== undefined);
+      console.log(`[live/skill:${behavior}] outcomes  :`, asked.map((outcome) => outcome.kind).join(', '));
+      console.log(`[live/skill:${behavior}] PreToolUse:`, JSON.stringify(hookEvents));
+      assert.deepEqual(
+        asked.map((outcome) => [outcome.kind, outcome.request.toolName, outcome.request.skillCommand]),
+        [[behavior, 'Bash', { skill: 'probe', invokedBy: 'user' }]],
+        `${behavior}: the skill's command was not decided once, as the skill's`,
+      );
+      assert.equal(
+        existsSync(join(cwd, 'ran.txt')),
+        behavior === 'allow',
+        `${behavior}: did the command run`,
+      );
+      // The reason the gate registers on a hook of its own: were the tool-call hook to fire too, the
+      // command would be asked about twice.
+      assert.equal(hookEvents.includes('PreToolUse:Bash'), false, `${behavior}: the tool-call hook fired`);
+    }
   },
 );
 

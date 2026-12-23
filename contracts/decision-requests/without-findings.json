@@ -1,6 +1,6 @@
 {
   "name": "without-findings",
-  "protocolVersion": 21,
+  "protocolVersion": 22,
   "request": {
     "toolName": "Bash",
     "toolKind": "shell",

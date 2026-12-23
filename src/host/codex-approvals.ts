@@ -14,11 +14,14 @@
  * server asks for is declined, and a question for a person gets no answers, because nobody sits on this
  * lane to type one.
  *
- * Three shapes are not answered from the hook's decision. Input written to a running command reaches
+ * Four shapes are not answered from the hook's decision. Input written to a running command reaches
  * Codex as an approval carrying the command's own item id, which the hook decided as a launch, so it is
- * always decided fresh. A command Codex's own requirements mark for a fresh decision (`humanCommand`) is
- * decided fresh too; the app-server sends one only to a connection that opted into experimental API,
- * which this host never does, and refuses the call otherwise. And an MCP tool approval names no call: it
+ * always decided fresh. A command the sandbox stopped, which Codex asks to run again without one, carries
+ * the first attempt's item id and an approval id of its own; what was allowed was a call the sandbox
+ * bounded, so it is decided fresh too, saying so (`outsideSandbox`). A command Codex's own requirements
+ * mark for a fresh decision (`humanCommand`) is decided fresh too; the app-server sends one only to a
+ * connection that opted into experimental API, which this host never does, and refuses the call
+ * otherwise. And an MCP tool approval names no call: it
  * is tied to the call that started on the same server, and when several are pending there, each is
  * decided and the approval is accepted only if every one of them was allowed.
  */
@@ -279,6 +282,15 @@ export class CodexApprovals {
       const approvalId = text(params['approvalId']) ?? itemId;
       return decisionWord(
         await this.#fresh(this.#request('Bash', approvalId, { command, cwd }, cwd), signal),
+      );
+    }
+    const retryId = text(params['approvalId']);
+    if (retryId !== null && retryId !== itemId) {
+      return decisionWord(
+        await this.#fresh(
+          { ...this.#request('Bash', retryId, { command, cwd }, cwd), outsideSandbox: true },
+          signal,
+        ),
       );
     }
     if (cached !== null && cached.request.toolName === 'Bash') return decisionWord(cached);

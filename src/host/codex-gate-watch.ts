@@ -8,13 +8,17 @@
  * was replaced, or something that answered on the hook channel's name. That comparison is what makes the
  * gate's integrity checkable from outside the hook.
  *
- * - One of this host's hook runs that `failed`: the call ran. Codex's error entry names why: a timeout,
- *   an output it refused, or a command that could not run.
+ * - One of this host's hook runs that `failed`: the call ran, because the hook in force was not told to
+ *   block when it fails. This host's own is (`codex-hook.ts`), so one is seen only where another file
+ *   stands in its place. Codex's error entry names why: a timeout, an output it refused, or a command that
+ *   could not run.
  * - A run that `completed` (the call proceeds), or a command, patch or MCP item that started, for a call
  *   id this host never decided: `gate-hook-missing`.
  * - A run that `blocked` for a call id this host never decided: the hook refused it on its own (no
  *   channel, a channel it could not reach, its own deadline). The call did not run; it is recorded as
  *   an outcome so the trace still says why.
+ * - A run that `blocked` because it failed, its error entry beside the block: the call did not run, whatever
+ *   this host had decided for it, and that is recorded too.
  * - Input written to a running command that no decided approval covers, a hosted web search or an image
  *   generation: `gate-unhooked-call`.
  * - An approval Codex's own reviewer decided: `gate-approval-auto-reviewed`.
@@ -46,8 +50,11 @@ export interface CodexGateWatchOptions {
   readonly decided: (toolUseId: string) => boolean;
   /** A degrade, deduplicated by the caller per (name, key). */
   readonly raise: (name: RefusalReason, detail: string, key: string) => void;
-  /** The hook blocked `toolUseId` on its own, with `reason`: recorded as an outcome. */
-  readonly blockedByHook: (toolUseId: string, reason: string) => void;
+  /**
+   * The hook blocked `toolUseId` with no decision from this host, with `reason`, or because it `failed`,
+   * whatever this host decided: recorded as an outcome.
+   */
+  readonly blockedByHook: (toolUseId: string, reason: string, failed: boolean) => void;
   /** Consumes one decided approval that covers input written to the running command `itemId`. */
   readonly takeWrittenInput: (itemId: string) => boolean;
 }
@@ -139,11 +146,16 @@ export class CodexGateWatch {
           );
         }
         return;
-      case 'blocked':
-        if (toolUseId !== null && !this.#options.decided(toolUseId)) {
-          this.#options.blockedByHook(toolUseId, entryText('feedback'));
+      case 'blocked': {
+        if (toolUseId === null) return;
+        const failure = entryText('error');
+        if (failure !== '') {
+          this.#options.blockedByHook(toolUseId, failure, true);
+        } else if (!this.#options.decided(toolUseId)) {
+          this.#options.blockedByHook(toolUseId, entryText('feedback'), false);
         }
         return;
+      }
       default:
         return;
     }

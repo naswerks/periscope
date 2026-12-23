@@ -1,6 +1,6 @@
 {
   "name": "refused.reading-outside-the-three",
-  "protocolVersion": 21,
+  "protocolVersion": 22,
   "request": {
     "toolName": "Bash",
     "toolKind": "shell",

@@ -224,8 +224,9 @@ export interface AgentProcessRequest {
    *    route the child's stderr somewhere loses `onStderr` entirely, and the untrusted-workspace
    *    condition is reported only there.
    *
-   * And one it must match: with plugins, the list travels over stdin (`composeOptions`), which a CLI
-   * older than 2.1.261 refuses at startup, so the CLI a custom spawn runs must be that new.
+   * And one it must match: the settings, the MCP servers and the plugins travel over stdin
+   * (`composeOptions`), and a hook this host decides through must be able to block when it fails, which a
+   * CLI older than 2.1.327 does not take, so the CLI a custom spawn runs must be that new.
    */
   readonly spawn: SpawnAgentProcess | null;
   /**
@@ -265,6 +266,15 @@ export interface AgentProcessRequest {
    * closed. The gate's authority is the `PreToolUse` hook; a mode never pre-answers it.
    */
   readonly permissionMode: PermissionMode | null;
+  /**
+   * How large the conversation may grow before the agent compacts it, in tokens. `null` leaves the agent's
+   * own default, which its settings files may set.
+   *
+   * It rides the one settings object this host composes (`claudeSettings`), because the SDK has no option
+   * of its own for it, and outranks every settings file there. It answers no permission: what it changes
+   * is when a conversation is summarised.
+   */
+  readonly autoCompactWindow: number | null;
 }
 
 /**
@@ -390,6 +400,7 @@ export const AGENT_PROCESS_REQUEST_KEYS = {
   systemPrompt: true,
   effort: true,
   permissionMode: true,
+  autoCompactWindow: true,
 } as const satisfies Record<keyof AgentProcessRequest, true>;
 
 /**
@@ -524,7 +535,7 @@ export const AGENT_SELECTION_OPTION_KEYS = [
 
 /**
  * The CLI-parity keys, and the list that re-opens a closed lane on purpose. `effort` was absent (a
- * gap, like `model`). `permissionMode` was once a shadowing lane, considered and closed, and it is
+ * gap, like `model`), and so was `autoCompactWindow`, which a person sets in the CLI with `/autocompact`. `permissionMode` was once a shadowing lane, considered and closed, and it is
  * opened here by name, with the reason:
  *
  *   a session through this host must expose what `claude` exposes, and bypass is a common default
@@ -543,6 +554,7 @@ export const AGENT_SELECTION_OPTION_KEYS = [
 export const CLI_PARITY_OPTION_KEYS = [
   'effort',
   'permissionMode',
+  'autoCompactWindow',
 ] as const satisfies readonly (keyof AgentProcessRequest)[];
 
 /**
@@ -740,6 +752,32 @@ export interface AgentProcessPosture {
 export const DEFAULT_AGENT_PROCESS_POSTURE: AgentProcessPosture = { agentProgressSummaries: true };
 
 /**
+ * The one settings object this host composes, whole. Three keys, and no request reaches a fourth.
+ *
+ * - `crossSessionInbound`: a message another session on this machine sends is refused, whatever this
+ *   session's mode. This host's own prompts arrive on stdin and are not that lane.
+ * - `autoCompactWindow`, only when the session was asked for with one: how large its conversation may grow
+ *   before the agent compacts it. Stated here it outranks every settings file, so a session asked for with
+ *   one size runs at it on any machine.
+ * - `idleCompaction: false`, only beside a stated size. Left on, the agent also compacts a long conversation
+ *   that sits idle, or as it resumes after its prompt cache expired, however far below the size it is; a
+ *   session asked for with a size is compacted at that size and not before.
+ *
+ * Pure, so what it composes can be checked. Exported for that, and for the pin that holds its keys to
+ * these three; not on the public surface.
+ */
+export function claudeSettings(autoCompactWindow: number | null): {
+  crossSessionInbound: typeof CROSS_SESSION_INBOUND;
+  autoCompactWindow?: number;
+  idleCompaction?: false;
+} {
+  return {
+    crossSessionInbound: CROSS_SESSION_INBOUND,
+    ...(autoCompactWindow === null ? {} : { autoCompactWindow, idleCompaction: false as const }),
+  };
+}
+
+/**
  * The SDK's `Options` for one request under the host's posture, and nothing else.
  *
  * Pure, so what a session starts with can be checked without starting one. Exported for that;
@@ -756,16 +794,22 @@ export function composeOptions(
     includePartialMessages: request.includePartialMessages,
     forwardSubagentText: request.forwardSubagentText,
     ...(request.thinking === null ? {} : { thinking: request.thinking }),
-    ...(request.mcpServers === null ? {} : { mcpServers: { ...request.mcpServers } }),
+    // The servers travel over stdin, never on the command line, where every process on the machine could
+    // read their headers and environment: a server's credential is in one of the two. Stated rather than
+    // left to the SDK's default.
+    ...(request.mcpServers === null
+      ? {}
+      : { mcpServers: { ...request.mcpServers }, mcpServersDelivery: 'initialize' as const }),
     ...(request.strictMcpConfig === null ? {} : { strictMcpConfig: request.strictMcpConfig }),
     // A running subagent states what it is doing about every 30 seconds, and the summary rides its task's
     // entry in the tasks fact. Written on the subagent's own model and prompt cache, so each one is spend:
     // on unless the host's operator turned it off.
     agentProgressSummaries: posture.agentProgressSummaries,
-    // The one setting this host composes, and the only one: a message another session on this machine
-    // sends is refused, whatever this session's mode. This host's own prompts arrive on stdin and are
-    // not that lane. No request key reaches it (`SHADOWING_LANES` stays closed to callers).
-    settings: { crossSessionInbound: CROSS_SESSION_INBOUND },
+    // The settings this host composes, and the only ones (`claudeSettings`); `SHADOWING_LANES` stays
+    // closed to callers. Over stdin, like the servers, and the session ends if the agent does not confirm
+    // them, so none runs without the refusal the first one states.
+    settings: claudeSettings(request.autoCompactWindow),
+    settingsDelivery: 'initialize',
     // `persistSession` is deliberately never composed: the mirror runs after the local write, so a
     // store cannot be combined with local persistence off. Leaving the SDK's default in place is
     // what makes that combination unbuildable here rather than merely undocumented.
@@ -824,6 +868,24 @@ export function thinkingControl(thinking: ThinkingConfig): {
   return { cap: THINKING_ON_CAP, display: thinking.display };
 }
 
+/**
+ * Why a mode change did not take, or null when it did. The agent answers with the mode now in effect, which
+ * can be another than the one asked for; that is a refusal, because a caller told otherwise would show a
+ * posture the session does not have. An agent that names no mode answered as it always has, by not
+ * rejecting.
+ *
+ * Pure, so the reading is checkable without a process. Exported for that; not on the public surface.
+ */
+export function permissionModeProblem(
+  asked: PermissionMode,
+  answer: { readonly mode?: PermissionMode } | undefined,
+): string | null {
+  const inEffect = answer?.mode;
+  return inEffect === undefined || inEffect === asked
+    ? null
+    : `the agent is in ${inEffect}; it did not take ${asked}`;
+}
+
 /** Start an agent process under the host's posture. The subprocess exists when this returns. */
 export function startAgentProcess(
   request: AgentProcessRequest,
@@ -863,7 +925,8 @@ export function startAgentProcess(
     },
     async setPermissionMode(mode: PermissionMode): Promise<void> {
       if (closed) return;
-      await running.setPermissionMode(mode);
+      const problem = permissionModeProblem(mode, await running.setPermissionMode(mode));
+      if (problem !== null) throw new Error(problem);
     },
     async setThinking(thinking: ThinkingConfig): Promise<void> {
       if (closed) return;

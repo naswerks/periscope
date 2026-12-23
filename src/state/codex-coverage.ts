@@ -66,6 +66,8 @@ export const CODEX_NOTIFICATION_COVERAGE = {
   'thread/prediction/updated': { handling: 'declined', note: EXPERIMENTAL },
   'thread/goal/cleared': { handling: 'declined', note: `${OPTED_OUT}: this host sets no thread goal` },
   'thread/queue/changed': { handling: 'declined', note: EXPERIMENTAL },
+  'thread/sample/textDelta': { handling: 'declined', note: EXPERIMENTAL },
+  'thread/search/partial': { handling: 'declined', note: EXPERIMENTAL },
   'project/changed': { handling: 'declined', note: EXPERIMENTAL },
   'thread/project/updated': { handling: 'declined', note: EXPERIMENTAL },
   'thread/environment/connected': { handling: 'declined', note: EXPERIMENTAL },
@@ -302,10 +304,6 @@ export const CODEX_SERVER_REQUEST_COVERAGE = {
   'attestation/generate': {
     handling: 'declined',
     note: `${NOT_HANDLED}: sent only when initialize asked for attestation, which this host never does`,
-  },
-  'currentTime/read': {
-    handling: 'declined',
-    note: `experimental: not sent without the opt-in, which this host never sends; ${NOT_HANDLED} if it arrives`,
   },
   applyPatchApproval: {
     handling: 'declined',

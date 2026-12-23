@@ -561,3 +561,45 @@ test('the ask before a model switch records nothing; a deny or an unconfirmed id
   o.observeHook(hook({ hook_event_name: 'PreModelSwitch', from_model: 'model-a', to_model: 'model-b' }));
   assert.equal(store.all().length, 0);
 });
+
+test('an interrupt says who stopped the turn and why, and a turn that was running reads interrupted', () => {
+  const said = (source: string, reason: string): [string, string | null | undefined] => {
+    const { observer: o, machine, store } = observer();
+    o.observeHook(hook({ hook_event_name: 'UserPromptSubmit', prompt: 'go' }));
+    o.observeHook(hook({ hook_event_name: 'Interrupt', source, reason }));
+    return [machine.state, store.all().at(-1)?.cause.detail];
+  };
+  assert.deepEqual(said('user', 'stop'), [
+    'interrupted',
+    'the turn was stopped by a person or a client (stop)',
+  ]);
+  assert.deepEqual(said('session', 'stop'), [
+    'interrupted',
+    'the turn was stopped by another session (stop)',
+  ]);
+  assert.deepEqual(said('system', 'permission_denied'), [
+    'interrupted',
+    'the turn was stopped by the system (permission_denied)',
+  ]);
+});
+
+test('control: an interrupt after the turn is over names who, and moves no state', () => {
+  const { observer: o, machine } = observer();
+  o.observeHook(hook({ hook_event_name: 'UserPromptSubmit', prompt: 'go' }));
+  o.observeHook(hook({ hook_event_name: 'Stop' }));
+  o.observeHook(hook({ hook_event_name: 'Interrupt', source: 'user', reason: 'stop' }));
+  assert.equal(machine.state, 'idle');
+});
+
+test('a result for an agent that never started names the reason the agent gave', () => {
+  const { observer: o, machine, store } = observer();
+  o.observeMessage(
+    message({
+      type: 'result',
+      subtype: 'error_during_execution',
+      startup_failure_reason: 'resume_target_not_found',
+    }),
+  );
+  assert.equal(machine.state, 'errored');
+  assert.equal(store.all().at(-1)?.cause.detail, 'the agent did not start: resume_target_not_found');
+});

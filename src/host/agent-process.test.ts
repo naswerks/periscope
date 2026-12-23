@@ -25,6 +25,7 @@ import {
   TOOL_SURFACE_OPTION_KEYS,
   composeOptions,
   messagesOf,
+  permissionModeProblem,
   thinkingControl,
 } from './agent-process.js';
 
@@ -146,8 +147,9 @@ test("regression: the five permission mutators are not reachable through the han
 // `model` and `systemPrompt` were absent, not narrowed. They were never composable, so opening
 // them fills a gap rather than re-opening a lane somebody closed. The nine lanes in
 // `SHADOWING_LANES` were each considered and closed, and they stay closed, asserted by name.
-test('regression: the composable option set is exactly twenty keys; permissionMode is among them deliberately, and nothing else that answers a permission is', () => {
+test('regression: the composable option set is exactly twenty-one keys; permissionMode is among them deliberately, and nothing else that answers a permission is', () => {
   assert.deepEqual(Object.keys(AGENT_PROCESS_REQUEST_KEYS).sort(), [
+    'autoCompactWindow',
     'cwd',
     'effort',
     'env',
@@ -184,7 +186,7 @@ test('regression: the composable option set is exactly twenty keys; permissionMo
 // hook, which fires under every mode, so the nine lanes that remain closed are the rule files and
 // pre-answers, never a posture the operator chooses in the open.
 test('regression: the CLI-parity keys are composable; permissionMode left the shadowing list deliberately and effort was never on it', () => {
-  assert.deepEqual([...CLI_PARITY_OPTION_KEYS], ['effort', 'permissionMode']);
+  assert.deepEqual([...CLI_PARITY_OPTION_KEYS], ['effort', 'permissionMode', 'autoCompactWindow']);
   for (const key of CLI_PARITY_OPTION_KEYS) {
     assert.equal(
       Object.prototype.hasOwnProperty.call(AGENT_PROCESS_REQUEST_KEYS, key),
@@ -403,6 +405,7 @@ const request = (over: Partial<AgentProcessRequest> = {}): AgentProcessRequest =
   systemPrompt: null,
   effort: null,
   permissionMode: null,
+  autoCompactWindow: null,
   ...over,
 });
 
@@ -471,7 +474,36 @@ test("every Claude session asks for its subagents' progress summaries unless the
     assert.deepEqual(
       options.settings,
       { crossSessionInbound: 'refuse' },
-      "the one setting composed refuses another session's messages, and carries nothing else",
+      "with no window asked for, the one setting composed refuses another session's messages",
     );
+    assert.equal(options.settingsDelivery, 'initialize', 'the settings travel over stdin');
   }
+});
+
+test('a session asked for with a window is compacted at it and not before: the size is stated, and compacting while idle is off', () => {
+  assert.deepEqual(composeOptions(request({ autoCompactWindow: 1_000_000 })).settings, {
+    crossSessionInbound: 'refuse',
+    autoCompactWindow: 1_000_000,
+    idleCompaction: false,
+  });
+});
+
+test("regression: a session's MCP servers travel over stdin, never on a command line that shows their headers", () => {
+  const servers = {
+    nas: { type: 'http' as const, url: 'https://x.example/mcp', headers: { 'X-Ticket': 't' } },
+  };
+  const options = composeOptions(request({ mcpServers: servers }));
+  assert.deepEqual(options.mcpServers, servers);
+  assert.equal(options.mcpServersDelivery, 'initialize');
+  assert.equal('mcpServersDelivery' in composeOptions(request()), false, 'nothing to deliver, nothing asked');
+});
+
+test('a mode the agent did not take is a refusal naming the one in effect; one it took, or named nothing for, is not', () => {
+  assert.equal(
+    permissionModeProblem('plan', { mode: 'default' }),
+    'the agent is in default; it did not take plan',
+  );
+  assert.equal(permissionModeProblem('plan', { mode: 'plan' }), null);
+  assert.equal(permissionModeProblem('plan', {}), null);
+  assert.equal(permissionModeProblem('plan', undefined), null);
 });

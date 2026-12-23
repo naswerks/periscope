@@ -115,6 +115,11 @@ two are not symmetric.
 - `kind` and `event` are validated independently, never as a pair: `nameable()`
   (`src/state/machine.ts`) accepts `{ kind: 'hook', event: 'permission_denied' }` although it is
   incoherent. Coherence is the author's job, stated at `CONTROL_EVENTS`.
+- `Interrupt` names who stopped a turn: a person or a client, another session, or the system. A session that
+  was working reads `interrupted`. It fires for an interrupt the host sends (measured on Claude Code
+  2.1.357).
+- A subagent's compaction is not the session's. Its `PreCompact` and `PostCompact` hooks carry the
+  subagent's id, so they open and close nothing and no `compaction` fact is sent for them.
 - Some records move nothing: a transition to the state the session is already in, recorded for its
   cause. Three kinds exist.
   - `PostModelSwitch` names both models, who asked, the prompt cache's warmth and TTL, and the

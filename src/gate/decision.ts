@@ -67,6 +67,17 @@ export const MAX_LOCAL_FINDINGS = 32;
 /** The longest rule name a finding carries. */
 export const MAX_LOCAL_FINDING_RULE_LENGTH = 64;
 
+/**
+ * The skill whose own text runs the shell command a request asks about (protocol 22): a command the agent
+ * runs while it loads the skill, before the model reads a word of it.
+ */
+export interface SkillCommand {
+  /** The skill or command, as the agent names it. */
+  readonly skill: string;
+  /** Who started the load, in the agent's own word: `user`, `claude`, or `other`. */
+  readonly invokedBy: string;
+}
+
 /** What a decider is asked about. Everything the hook knows, in this package's own terms. */
 export interface DecisionRequest {
   readonly toolName: string;
@@ -128,6 +139,19 @@ export interface DecisionRequest {
    * the gate carrying one has it removed before anything is asked. An embedder's own gate finds none.
    */
   readonly localFindings?: readonly LocalFinding[];
+  /**
+   * Set when the command is a skill's own, run as the skill loads (protocol 22). `toolName`, `toolKind` and
+   * `toolInput` are the shell tool's as for any call; `toolUseId` names this command and no call in the
+   * transcript, because the model made none. Absent for a call the model made, and from a host one release
+   * behind. A decider cannot rewrite such a command: an allow with an `updatedInput` keeps it from running.
+   */
+  readonly skillCommand?: SkillCommand;
+  /**
+   * True when the runtime's sandbox stopped the call and the runtime asks to run it again without one
+   * (protocol 22). It is asked about afresh, whatever was answered for the first attempt, because that
+   * answer was about a call the sandbox bounded. Absent otherwise, and from a host one release behind.
+   */
+  readonly outsideSandbox?: true;
 }
 
 /**

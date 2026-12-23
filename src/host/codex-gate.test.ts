@@ -648,6 +648,45 @@ test("a command Codex marks for a fresh decision is decided fresh, never answere
   host.stop();
 });
 
+// At rust-v0.180.0 a command the sandbox stopped is asked about again under the first attempt's item id and an
+// `approvalId` of its own (`CommandExecutionRequestApprovalParams`).
+test('regression: a command asked to run again without its sandbox is decided fresh, whatever its first attempt was answered', async () => {
+  const { host, link, fake, asked } = await gateHost({
+    decide: (request) =>
+      request.outsideSandbox === true
+        ? { behavior: 'deny', message: 'not without the sandbox' }
+        : { behavior: 'allow' },
+  });
+  open(link);
+  await ready(link);
+  await askHook(fake, hookEvent('call_retry'));
+  const retried = await fake.server.ask(
+    'item/commandExecution/requestApproval',
+    commandApproval('call_retry', { kind: 'command', approvalId: 'approval-retry' }),
+  );
+  assert.deepEqual(
+    retried['result'],
+    { decision: 'decline' },
+    "the first attempt's allow answered the retry",
+  );
+  assert.deepEqual(
+    asked.map((request) => [request.toolUseId, request.outsideSandbox]),
+    [
+      ['call_retry', undefined],
+      ['approval-retry', true],
+    ],
+  );
+  // Control: an approval that names no attempt of its own is the first attempt's, answered as the hook was.
+  await askHook(fake, hookEvent('call_first'));
+  const first = await fake.server.ask(
+    'item/commandExecution/requestApproval',
+    commandApproval('call_first', { kind: 'command', approvalId: null }),
+  );
+  assert.deepEqual(first['result'], { decision: 'accept' });
+  assert.equal(asked.length, 3);
+  host.stop();
+});
+
 test("at the host's deadline an approval is declined, named gate-approval-unanswered, and the call does not run", async () => {
   const { host, link, fake } = await gateHost({ decide: () => new Promise(() => undefined) });
   open(link, {}, { decisionTimeoutMs: 200, holdAfterMs: 50, matcherTimeoutSeconds: null });
@@ -860,6 +899,32 @@ test('a failed hook run raises the degrade its error names, on the state lane', 
   assert.match(link.named('gate-hook-timed-out')[0] ?? '', /call_a/);
   assert.match(link.named('gate-hook-output-rejected')[0] ?? '', /call_b/);
   assert.match(link.named('gate-hook-unspawnable')[0] ?? '', /call_c/);
+  host.stop();
+});
+
+// At rust-v0.180.0 a failed hook set to block ends `blocked`, its error entry kept beside the block
+// (`codex-rs/hooks/src/events/common.rs`, `apply_failure_policy`).
+test('a failed hook that blocked its call is recorded as a refusal naming the failure, even for a call this host had allowed', async () => {
+  const { host, link, fake } = await gateHost();
+  open(link);
+  await ready(link);
+  await askHook(fake, hookEvent('call_allowed'));
+  hookCompleted(fake, 'call_allowed', 'blocked', [
+    { kind: 'error', text: 'hook timed out after 120s' },
+    {
+      kind: 'feedback',
+      text: 'PreToolUse hook failed. This hook is configured to block continuation on failure.',
+    },
+  ]);
+  const refusal = (): string | undefined =>
+    link
+      .transitions()
+      .map((transition) => transition.cause.detail ?? '')
+      .find((detail) =>
+        /the hook failed for call call_allowed, so Codex blocked it: hook timed out/.test(detail),
+      );
+  await until(() => refusal() !== undefined, 'the blocked call to be recorded');
+  assert.equal(link.named('gate-hook-timed-out').length, 0, 'the call did not go on, so nothing says it did');
   host.stop();
 });
 

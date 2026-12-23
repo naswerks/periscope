@@ -97,6 +97,46 @@ export const EXTRA_ENV_FLOOR: readonly string[] = [
   'CLAUDE_CODE_DISABLE_ULTRAREVIEW_TRUST_CHECK',
   // The permission rules, allows among them, it takes for a background session from its environment.
   'CLAUDE_BG_SESSION_PERMISSION_RULES',
+  // The file it reads an administrator's managed settings from, permission rules among them.
+  'CLAUDE_CODE_MANAGED_SETTINGS_PATH',
+  // The switch that reads the plugins of the folder it was launched in as trusted.
+  'CLAUDE_CODE_LAUNCH_FOLDER_PLUGINS_TRUSTED',
+  // Its other credentials, each a token, a key or a file or descriptor one is read from: who the agent, its
+  // tools and its companion services sign in as.
+  'CLAUDE_API_KEY',
+  'CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR',
+  'CLAUDE_CODE_OAUTH_REFRESH_TOKEN',
+  'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
+  'CLAUDE_CODE_SESSION_ACCESS_TOKEN',
+  'CLAUDE_CODE_SESSION_IDENTITY_TOKEN',
+  'CLAUDE_CODE_GATEWAY_TOKEN',
+  'CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR',
+  'CLAUDE_CODE_ARTIFACTS_API_TOKEN',
+  'CLAUDE_CODE_MEMORY_API_TOKEN',
+  'CLAUDE_CODE_MESSAGING_TOKEN',
+  'CLAUDE_CODE_SLACK_TAG_TOKEN',
+  'CLAUDE_CODE_HFI_BEARER_TOKEN',
+  'CLAUDE_CODE_MCP_SERVE_AUTH_TOKEN',
+  'CLAUDE_CODE_WEBSOCKET_AUTH_FILE_DESCRIPTOR',
+  'CLAUDE_BRIDGE_OAUTH_TOKEN',
+  'CLAUDE_TRUSTED_DEVICE_TOKEN',
+  'CLAUDE_SESSION_INGRESS_TOKEN_FILE',
+  'MCP_CLIENT_SECRET',
+  // Where its own service calls go, beside the model route's family below; and where a Google credential may
+  // be sent, with the switch that skips asking.
+  'CLAUDE_CODE_API_BASE_URL',
+  'CLAUDE_CODE_PROXY_URL',
+  'CLAUDE_CODE_GOOGLE_CREDENTIAL_HOSTS',
+  'CLAUDE_CODE_SKIP_GOOGLE_CREDENTIAL_CHECK',
+  // Its home, where its sign-in, its settings and its session records live: another one is another
+  // operator's settings, and none of the protected set.
+  'CLAUDE_CONFIG_DIR',
+  // What runs before or around every shell command it runs: a prefix on the command line, a file sourced
+  // ahead of each one, and the file a non-interactive bash reads at its start. The gate reads the command,
+  // never what these put beside it.
+  'CLAUDE_CODE_SHELL_PREFIX',
+  'CLAUDE_ENV_FILE',
+  'BASH_ENV',
   // The model route and the identity it uses: the endpoint, its token and headers, its socket, every
   // provider's base URL, region and project.
   'ANTHROPIC_*',

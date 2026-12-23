@@ -22,6 +22,7 @@ import { readFileSync } from 'node:fs';
 
 import type { EndpointWireApi, HostEndpoint } from '../control/frames.js';
 import {
+  AUTO_COMPACT_WINDOW_RANGE,
   DEFAULT_RUNTIME,
   ENDPOINT_WIRE_APIS,
   MAX_ENDPOINT_MODELS,
@@ -93,8 +94,6 @@ export const ENDPOINT_MEMBER_VARIABLES: readonly string[] = [
 const MAX_ENDPOINT_ENV_KEYS = 32;
 
 /** The auto-compaction window the agent CLI accepts, in tokens, inclusive. */
-const AUTO_COMPACT_WINDOW_RANGE = { min: 100_000, max: 1_000_000 } as const;
-
 /** How long a credential helper may run at start before it is called failed. */
 const HELPER_TIMEOUT_MS = 30_000;
 

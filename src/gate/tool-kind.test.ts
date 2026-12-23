@@ -50,8 +50,6 @@ const SDK_TOOLS: ReadonlyArray<readonly [inputType: string, toolName: string, ki
   ['WebFetchInput', 'WebFetch', 'web'],
   ['WebSearchInput', 'WebSearch', 'web'],
   ['AskUserQuestionInput', 'AskUserQuestion', 'other'],
-  ['SendFeedbackInput', 'SendFeedback', 'other'],
-  ['ClaudeDesignInput', 'ClaudeDesign', 'other'],
   ['ProjectsInput', 'Projects', 'other'],
   ['EnterPlanModeInput', 'EnterPlanMode', 'other'],
   ['TaskCreateInput', 'TaskCreate', 'other'],
@@ -72,7 +70,7 @@ const SDK_TOOLS: ReadonlyArray<readonly [inputType: string, toolName: string, ki
   // Offers to set up the user's own browser: no path, no command.
   ['OfferChromeSetupInput', 'OfferChromeSetup', 'other'],
   ['ProposeSkillsInput', 'ProposeSkills', 'other'],
-  ['ProposeGoalInput', 'ProposeGoal', 'other'],
+  ['ProposeGoalInput', 'SetGoal', 'other'],
   ['ArtifactInput', 'Artifact', 'other'],
   ['PushNotificationInput', 'PushNotification', 'other'],
   ['EnterWorktreeInput', 'EnterWorktree', 'other'],
