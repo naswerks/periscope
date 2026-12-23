@@ -584,11 +584,13 @@ test('an interrupt says who stopped the turn and why, and a turn that was runnin
 });
 
 test('control: an interrupt after the turn is over names who, and moves no state', () => {
-  const { observer: o, machine } = observer();
+  const { observer: o, machine, store } = observer();
   o.observeHook(hook({ hook_event_name: 'UserPromptSubmit', prompt: 'go' }));
   o.observeHook(hook({ hook_event_name: 'Stop' }));
   o.observeHook(hook({ hook_event_name: 'Interrupt', source: 'user', reason: 'stop' }));
   assert.equal(machine.state, 'idle');
+  assert.equal(store.all().at(-1)?.cause.event, 'Interrupt');
+  assert.match(store.all().at(-1)?.cause.detail ?? '', /a person or a client/);
 });
 
 test('a result for an agent that never started names the reason the agent gave', () => {

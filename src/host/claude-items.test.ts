@@ -454,12 +454,32 @@ test('writes the agent lost are a warning that names what a later resume may mis
     itemId: 'w-1',
     turnId: null,
     level: 'warning',
-    text: 'lines of this conversation were not saved (ENOSPC), so a later resume may miss part of it',
+    text:
+      "lines of this conversation and changes to the agent's own settings were not saved (ENOSPC), " +
+      'so a later resume may miss part of it',
     truncated: false,
   });
+  const both = lost(['transcript', 'global_config']);
+  assert.equal(both?.kind === 'notice' && both.itemId, 'w-1');
   const settings = lost(['global_config']);
   assert.equal(
     settings?.kind === 'notice' && settings.text,
     "changes to the agent's own settings were not saved (ENOSPC)",
   );
+  const told = (more: Record<string, unknown>): string | false => {
+    const [item] = new ClaudeItemFill('handle-1').fromMessage(
+      message({ type: 'system', subtype: 'session_writes_lost', uuid: 'w-2', session_id: 'now', ...more }),
+    );
+    return item?.kind === 'notice' && item.text;
+  };
+  // A process that began a new conversation after the loss names the earlier one alone.
+  assert.equal(
+    told({ lost: ['transcript'], transcript_session_ids: ['before'] }),
+    'lines of an earlier conversation of this session were not saved, so a later resume may miss part of it',
+  );
+  assert.equal(
+    told({ lost: ['transcript'], transcript_session_ids: ['before', 'now'] }),
+    'lines of this conversation were not saved, so a later resume may miss part of it',
+  );
+  assert.equal(told({ lost: ['a-later-kind'] }), 'something the agent wrote was not saved');
 });

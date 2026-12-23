@@ -131,9 +131,11 @@ export const EXTRA_ENV_FLOOR: readonly string[] = [
   // Its home, where its sign-in, its settings and its session records live: another one is another
   // operator's settings, and none of the protected set.
   'CLAUDE_CONFIG_DIR',
-  // What runs before or around every shell command it runs: a prefix on the command line, a file sourced
-  // ahead of each one, and the file a non-interactive bash reads at its start. The gate reads the command,
-  // never what these put beside it.
+  // What runs every shell command it runs, and before or around it: the shell itself, a prefix on the command
+  // line, a file sourced ahead of each one, and the file a non-interactive bash reads at its start. The gate
+  // reads the command, never what these put in its place or beside it.
+  'CLAUDE_CODE_SHELL',
+  'CLAUDE_CODE_GIT_BASH_PATH',
   'CLAUDE_CODE_SHELL_PREFIX',
   'CLAUDE_ENV_FILE',
   'BASH_ENV',

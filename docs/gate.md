@@ -46,7 +46,8 @@ word of it. They are no tool call, so `PreToolUse` does not fire for them. `PreS
 and the gate answers it with the same per-call decision: the local gate, the decider under the host's
 deadline, the hold and one recorded outcome. The request is the shell call's, with `skillCommand` naming
 the skill and who started its load, so a `git push` inside a skill is held exactly as one the model asks
-for. Measured on Claude Code 2.1.357: with a `PreToolUse` hook that denied every call and no other, a
+for. The outcome is on the session's record under this hook, an allow included, because nothing else on the
+record says such a command ran. Measured on Claude Code 2.1.357: with a `PreToolUse` hook that denied every call and no other, a
 skill's command ran; asked through its own hook, a denied one did not, and neither did one whose hook
 threw. `gate.live.test.ts` holds it.
 
@@ -455,8 +456,8 @@ stream of them as the gate working, never as a credential problem.
 Codex is gated by a `PreToolUse` command hook, periscope's own, that asks the session's host for each
 decision. The host decides it with the same per-call decision a Claude call gets
 (`createCallDecision`, `src/gate/call-decision.ts`): the local gate, the decider under the host's
-deadline, the hold, and one recorded outcome. Its three callers are Claude's `PreToolUse` callback, the
-hook channel, and Codex's approval channel.
+deadline, the hold, and one recorded outcome. Its callers are Claude's `PreToolUse` and
+`PreSkillShellCommand` callbacks, the hook channel, and Codex's approval channel.
 
 - **Two outputs, and nothing else.** A hook fails when it times out, crashes, exits non-zero, or writes
   output Codex cannot parse or does not support (a bare allow, `ask`, `continue: false`, a stop reason, an
@@ -485,7 +486,10 @@ hook channel, and Codex's approval channel.
   protected set on Codex.
 - **Approvals through the same decision** (`src/host/codex-approvals.ts`). Codex asks for an approval
   after its hook, and waits with no deadline of its own. An approval for a call the hook decided is
-  answered from that decision; one the hook did not decide is decided fresh; at the host's deadline it
+  answered from that decision, unless it asks for more than the hook was told of: a command or a patch the
+  sandbox stopped, to be run again without it (`outsideSandbox`), and a command approval that states a
+  reason, which is the agent's own for running outside the sandbox at once or a rule's. Each of those, and
+  one the hook did not decide, is decided fresh; at the host's deadline it
   is declined and `gate-approval-unanswered` is raised. Input written to a running command is always
   decided fresh, and so is a command Codex's own requirements mark for a fresh decision (`humanCommand`),
   which the app-server sends only to a connection that opted into experimental API, which this host never

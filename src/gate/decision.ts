@@ -147,8 +147,8 @@ export interface DecisionRequest {
    */
   readonly skillCommand?: SkillCommand;
   /**
-   * True when the runtime's sandbox stopped the call and the runtime asks to run it again without one
-   * (protocol 22). It is asked about afresh, whatever was answered for the first attempt, because that
+   * True when the runtime's sandbox stopped the call, a command or a patch, and the runtime asks to run it
+   * again without one (protocol 22). It is asked about afresh, whatever was answered for the first attempt, because that
    * answer was about a call the sandbox bounded. Absent otherwise, and from a host one release behind.
    */
   readonly outsideSandbox?: true;

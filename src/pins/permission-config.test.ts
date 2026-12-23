@@ -160,11 +160,11 @@ const NOT_OPTIONS: readonly { readonly file: string; readonly option: string }[]
 
 /**
  * The one `settings` the package composes: a Claude session's, in `composeOptions`, whole from
- * `claudeSettings`, whose keys the test below holds to three. `crossSessionInbound` is the host's constant
+ * `claudeSettings`, whose keys the test below holds to four. `crossSessionInbound` is the host's constant
  * and refuses a message another session on the machine sends, so it can only close a lane.
  * `autoCompactWindow` is a number the wire reader checked, and says when a conversation is summarised;
- * `idleCompaction` is a constant beside it, and says that it is not summarised sooner. None can answer a
- * permission. The allowance is the call's shape: any other argument, a literal, a spread or a second site is
+ * `idleCompaction` is a constant beside it, and says that it is not summarised sooner; and `env` holds the
+ * one variable that number is read from ahead of every setting, and no other. None can answer a permission. The allowance is the call's shape: any other argument, a literal, a spread or a second site is
  * a violation like any other.
  */
 const INBOUND_ONLY = /^\s*settings: claudeSettings\(request\.autoCompactWindow\),$/;
@@ -216,20 +216,27 @@ test('control: the inbound allowance matches its one shape and nothing wider', (
   }
 });
 
-test('the settings this host composes hold three keys, whatever is asked, and the last two only when a window is', () => {
+test('the settings this host composes hold four keys, whatever is asked, and the last three only when a window is', () => {
   assert.deepEqual(claudeSettings(null), { crossSessionInbound: 'refuse' });
   assert.deepEqual(claudeSettings(1_000_000), {
     crossSessionInbound: 'refuse',
     autoCompactWindow: 1_000_000,
     idleCompaction: false,
+    env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1000000' },
   });
   // A request that smuggles an object where the number goes adds no key of its own.
   const smuggled = claudeSettings({ permissions: { allow: ['Bash'] } } as unknown as number);
   assert.deepEqual(Object.keys(smuggled).sort(), [
     'autoCompactWindow',
     'crossSessionInbound',
+    'env',
     'idleCompaction',
   ]);
+  assert.deepEqual(
+    smuggled.env,
+    { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '[object Object]' },
+    'a word, never a rule',
+  );
 });
 
 test('regression: permissionMode travels only through the wire, reader and process path, never a settings file or a rule list', () => {

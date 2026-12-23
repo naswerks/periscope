@@ -49,6 +49,28 @@ test('an ordinary allow emits nothing — the observer already recorded that the
   assert.deepEqual(gateTransitions({ kind: 'allow', request, held: false }), []);
 });
 
+// No tool-call hook fires for a skill's own command, so the observer records nothing of it.
+test("a skill's command is on the record under its own hook, held or not", () => {
+  const skill = { ...request, toolName: 'Bash', skillCommand: { skill: 'release', invokedBy: 'claude' } };
+  const [allowed, ...more] = gateTransitions({ kind: 'allow', request: skill, held: false });
+  assert.deepEqual(allowed?.cause, {
+    kind: 'hook',
+    event: 'PreSkillShellCommand',
+    detail: 'a Bash command of the skill release was allowed as it loads',
+  });
+  assert.equal(allowed?.entry, undefined);
+  assert.deepEqual(more, []);
+  const [opened] = gateTransitions({ kind: 'holding', request: skill });
+  const [closed] = gateTransitions({ kind: 'allow', request: skill, held: true });
+  assert.deepEqual(
+    [opened?.cause.event, closed?.cause.event, closed?.entry],
+    ['PreSkillShellCommand', 'PreSkillShellCommand', { op: 'close', entryId: 'permission:toolu_1' }],
+  );
+  const m = machine();
+  recordGateOutcome(m, { kind: 'allow', request: skill, held: false });
+  assert.equal(m.rejectedCount, 0, 'the record refused the event');
+});
+
 test('a held allow closes its entry, because an entry that was opened has to be closed', () => {
   const [transition] = gateTransitions({ kind: 'allow', request, held: true });
   assert.deepEqual(transition?.entry, { op: 'close', entryId: 'permission:toolu_1' });

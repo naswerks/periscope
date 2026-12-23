@@ -900,8 +900,9 @@ certificates trusted, the model endpoint, provider and credentials, every proxy)
 `systemPrompt`, `effort` and `permissionMode` (the SDK's own vocabularies), and from v15 `runtime`
 and `endpoint`, which are optional. From v22, `autoCompactWindow`, optional too, is how large the
 conversation may grow before the agent compacts it, a whole number of tokens from 100,000 to 1,000,000
-(`AUTO_COMPACT_WINDOW_RANGE`). Stated, it outranks every settings file the session loads, so a session
-runs at the same size on any machine; absent or null leaves the agent's own default, which a settings
+(`AUTO_COMPACT_WINDOW_RANGE`). Stated, it outranks every settings file the session loads, and the
+variable the agent reads ahead of them (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), so a session runs at the same
+size on any machine; absent or null leaves the agent's own default, which a settings
 file may set and a release of the agent may move. Stated, it is also the soonest the agent compacts by
 itself: the host turns off compacting a long conversation that sits idle or resumes after its prompt cache
 expired. It never enlarges a model's window. It is Claude's alone: another runtime, and a session on a named endpoint, whose declaration states its own model's

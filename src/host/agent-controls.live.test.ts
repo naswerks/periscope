@@ -763,7 +763,15 @@ test(
       for (const autoCompactWindow of [null, AUTO_COMPACT_WINDOW_RANGE.max]) {
         const stderr: string[] = [];
         const cwd = workspace('window');
-        const options = composeOptions(request(cwd, stderr, { model, autoCompactWindow }));
+        // A project's own settings name a smaller size both ways a file can, and the session loads them.
+        mkdirSync(join(cwd, '.claude'));
+        writeFileSync(
+          join(cwd, '.claude', 'settings.json'),
+          JSON.stringify({ autoCompactWindow: 300_000, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '300000' } }),
+        );
+        const options = composeOptions(
+          request(cwd, stderr, { model, autoCompactWindow, settingSources: ['project'] }),
+        );
         const { agent, running } = rawAgent(options);
         const driven = drive(agent, stderr);
         try {
@@ -784,14 +792,21 @@ test(
             }),
           );
           sources.push(String(usage.autocompactSource));
-          if (autoCompactWindow === null) continue;
+          if (autoCompactWindow === null) {
+            assert.equal(
+              usage.maxTokens,
+              300_000,
+              `${model}: the project's size is not in force, so nothing is outranked`,
+            );
+            continue;
+          }
           assert.equal(usage.maxTokens, autoCompactWindow, `${model}: the window is not the stated one`);
           assert.equal(usage.autoWindowAhead, undefined, `${model}: a smaller default is still to come`);
         } finally {
           await driven.close();
         }
       }
-      assert.equal(sources[1], 'settings', `${model}: the size did not come from the host's settings`);
+      assert.deepEqual(sources, ['env', 'env'], `${model}: the size is not read from the variable`);
     }
   },
 );

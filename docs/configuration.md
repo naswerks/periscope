@@ -223,7 +223,8 @@ mid-session.
 
 **The context window.** `session_new.request.autoCompactWindow` says how large the conversation may grow
 before the agent compacts it. The host states it in the settings it composes for the session, which outrank
-every settings file, so the session runs at that size on any machine. Left out, the agent's own default
+every settings file, and states there the variable the agent reads ahead of them
+(`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), so the session runs at that size on any machine. Left out, the agent's own default
 stands: `/autocompact` and `autoCompactWindow` in a settings file move it, and so may a release of the
 agent, whose default for a model is not always the model's whole window. A controller that wants the whole
 window states it. Beside a stated size the host turns off `idleCompaction`, with which the agent compacts a

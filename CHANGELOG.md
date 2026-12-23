@@ -15,16 +15,20 @@ unknown key.
 - Added: `autoCompactWindow` on `session_new.request`, how large a Claude session's conversation may grow
   before the agent compacts it. Claude Code is moving its own default for models that take a million tokens
   to about 400,000 in stages; a controller that wants the whole window states it. Stated, it outranks
-  every settings file, and the agent no longer compacts sooner because the conversation sits idle
-  (`idleCompaction`). Refused on another runtime, and on a named endpoint, which states its own.
+  every settings file and `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, wherever that is set, and the agent no longer
+  compacts sooner because the conversation sits idle (`idleCompaction`). Refused on another runtime, and on a named endpoint, which states its own.
 - Added: a skill's own shell commands are decided by the gate. The agent runs them as it loads the skill, and
   no tool-call hook fires for them, so until now no gate saw them. The decision request names the skill and
-  who started its load (`skillCommand`). A skill whose text pushes, for one, is now held for your decider.
+  who started its load (`skillCommand`). A skill whose text pushes, for one, is now held for your decider. Each
+  decision is on the session's record under the hook that fired, `PreSkillShellCommand`.
 - Changed: a gate that fails blocks the call. Each hook this host decides through is registered to block when
   it fails, on Claude and on Codex. On Codex a hook that timed out, could not start or wrote what Codex
   rejects used to let its call proceed; the call is now blocked and recorded as a refusal.
-- Changed: a command Codex asks to run again without its sandbox is decided fresh, never answered from the
-  decision for its first attempt. The request says so (`outsideSandbox`).
+- Fixed: a command or a patch Codex asks to run again without its sandbox is decided fresh, never answered from
+  the decision for its first attempt. The request says so (`outsideSandbox`). A command approval that states a
+  reason is decided fresh too, with the reason beside the command.
+- Fixed: a Codex session no longer opens on a hook definition another host wrote in the same home. This host's own
+  is written again at every open.
 - Added: a transition names who stopped a turn (the `Interrupt` hook): a person or a client, another session,
   or the system.
 - Added: `reason` on a settled task that a resumed process closed, and how long a shell task ran, as its
@@ -36,13 +40,15 @@ unknown key.
   effect.
 - Changed: the host's settings and a session's MCP servers reach Claude over stdin, so a server's headers are
   on no command line. **A custom `spawn` must run Claude Code 2.1.327 or later.**
-- Changed: the environment floor holds 29 more names Claude Code reads: its other credentials, its home
-  (`CLAUDE_CONFIG_DIR`), where its service calls go, and what runs around every shell command (`BASH_ENV`,
-  `CLAUDE_CODE_SHELL_PREFIX`, `CLAUDE_ENV_FILE`). **A host whose `PERISCOPE_CONTROLLER_ENV_KEYS` names one
+- Changed: the environment floor holds 31 more names Claude Code reads: its other credentials, its home
+  (`CLAUDE_CONFIG_DIR`), where its service calls go, which shell runs a command (`CLAUDE_CODE_SHELL`,
+  `CLAUDE_CODE_GIT_BASH_PATH`), and what runs around it (`BASH_ENV`, `CLAUDE_CODE_SHELL_PREFIX`,
+  `CLAUDE_ENV_FILE`). **A host whose `PERISCOPE_CONTROLLER_ENV_KEYS` names one
   refuses to start, naming it**, and a session whose repository settings set one is refused
   `settings-route-refused`.
 - Fixed: a subagent's compaction was reported as the session's, in a `compaction` fact and in its state. The
   subagent's conversation is its own, so neither says anything of it now.
+- Fixed: a pi compaction that ended with an error read as finished on the session's record.
 - **An operator offering Codex installs 0.180.0**: any other version is listed unavailable.
 
 ## [1.13.1] - 2026-12-18

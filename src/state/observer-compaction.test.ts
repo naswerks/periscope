@@ -237,6 +237,27 @@ test("each other runtime's end says how the compaction came out, where the runti
   }
 });
 
+// A reader that counts compactions from the record alone tells a failed one by this word.
+test('a pi compaction that ended with an error is worded failed on the record, and one that finished is not', () => {
+  const worded = (end: Record<string, unknown>): string | undefined => {
+    const machine = new SessionStateMachine({
+      where: WHERE,
+      clock: fixedClock(START_MS),
+      ticker: fixedTicker(START_MS),
+    });
+    const said: string[] = [];
+    machine.onTransition((transition) => said.push(transition.cause.detail));
+    const observer = new SessionObserver(machine);
+    const pi = (event: Record<string, unknown>): PiMessage => ({ kind: 'event', event: event as never });
+    observer.observePiMessage(pi({ type: 'compaction_start', reason: 'threshold' }));
+    observer.observePiMessage(pi({ type: 'compaction_end', reason: 'threshold', ...end }));
+    return said.at(-1);
+  };
+  assert.equal(worded({ errorMessage: 'too big' }), 'compaction failed (threshold)');
+  assert.equal(worded({ aborted: true }), 'compaction aborted (threshold)');
+  assert.equal(worded({ result: { tokensBefore: 10 } }), 'compaction finished (threshold)');
+});
+
 test('control: a null status that states no outcome closes the request and leaves an open compaction open', () => {
   const { observer, reports } = watched();
   observer.observeMessage(compacting);

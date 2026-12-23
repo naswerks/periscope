@@ -93,7 +93,6 @@ export const ENDPOINT_MEMBER_VARIABLES: readonly string[] = [
 /** The most variables an endpoint's own `env` may set. */
 const MAX_ENDPOINT_ENV_KEYS = 32;
 
-/** The auto-compaction window the agent CLI accepts, in tokens, inclusive. */
 /** How long a credential helper may run at start before it is called failed. */
 const HELPER_TIMEOUT_MS = 30_000;
 

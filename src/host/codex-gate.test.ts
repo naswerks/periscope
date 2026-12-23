@@ -687,6 +687,79 @@ test('regression: a command asked to run again without its sandbox is decided fr
   host.stop();
 });
 
+// `reason` on a first command approval is the agent's `justification` for running outside the sandbox, or the
+// rule that asked (`request_user_approval`, codex-rs/core/src/tools/approvals.rs at rust-v0.180.0).
+test('a command approval that states a reason is decided fresh with it: the hook was told neither', async () => {
+  const { host, link, fake, asked } = await gateHost({
+    decide: (request) =>
+      (request.toolInput as { reason?: string }).reason === undefined
+        ? { behavior: 'allow' }
+        : { behavior: 'deny', message: 'not for that' },
+  });
+  open(link);
+  await ready(link);
+  await askHook(fake, hookEvent('call_wide'));
+  const answered = await fake.server.ask(
+    'item/commandExecution/requestApproval',
+    commandApproval('call_wide', { kind: 'command', approvalId: null, reason: 'needs the network' }),
+  );
+  assert.deepEqual(answered['result'], { decision: 'decline' }, "the hook's allow answered the wider ask");
+  assert.equal((asked[1]?.toolInput as { reason?: string }).reason, 'needs the network');
+  assert.equal(asked[1]?.outsideSandbox, undefined, 'a reason alone does not say the sandbox stopped it');
+  host.stop();
+});
+
+// A patch the sandbox stopped is asked about again under its own item id, with no approval id and the denial as
+// its reason; a first patch approval's reason is null (codex-rs/core/src/tools/orchestrator.rs and approvals.rs
+// at rust-v0.180.0).
+test("regression: a patch asked to run again without its sandbox is decided fresh, never answered from the patch's decision", async () => {
+  const { host, link, fake, asked } = await gateHost({
+    decide: (request) =>
+      request.outsideSandbox === true
+        ? { behavior: 'deny', message: 'not without the sandbox' }
+        : { behavior: 'allow' },
+  });
+  open(link);
+  await ready(link);
+  const patch = ['*** Begin Patch', '*** Update File: src/a.ts', '@@', '-x', '+y', '*** End Patch'].join(
+    '\n',
+  );
+  const approval = (itemId: string, reason: string | null) =>
+    fake.server.ask('item/fileChange/requestApproval', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId,
+      startedAtMs: 1,
+      reason,
+    });
+  for (const id of ['call_stopped', 'call_first']) {
+    await askHook(fake, hookEvent(id, 'apply_patch', { command: patch }));
+    fake.server.notify('item/started', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      item: {
+        type: 'fileChange',
+        id,
+        status: 'inProgress',
+        changes: [{ path: `${CWD}/src/a.ts`, kind: { type: 'update' }, diff: '' }],
+      },
+    });
+  }
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const retried = await approval('call_stopped', 'command failed; retry without sandbox?');
+  assert.deepEqual(
+    retried['result'],
+    { decision: 'decline' },
+    "the first attempt's allow answered the retry",
+  );
+  assert.deepEqual([asked[2]?.toolName, asked[2]?.outsideSandbox], ['apply_patch', true]);
+  // Control: a first approval states no reason, and is answered from the patch's own decision.
+  const first = await approval('call_first', null);
+  assert.deepEqual(first['result'], { decision: 'accept' });
+  assert.equal(asked.length, 3, 'a covered first approval asked again');
+  host.stop();
+});
+
 test("at the host's deadline an approval is declined, named gate-approval-unanswered, and the call does not run", async () => {
   const { host, link, fake } = await gateHost({ decide: () => new Promise(() => undefined) });
   open(link, {}, { decisionTimeoutMs: 200, holdAfterMs: 50, matcherTimeoutSeconds: null });

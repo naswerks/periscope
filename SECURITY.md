@@ -394,8 +394,11 @@ the Codex gate). What holds, and what does not:
   is an observation on the session's record; none stops a session.
 - **Codex's approvals are decided by the same gate.** An approval Codex asks for is answered from the
   hook's decision for that call, or decided fresh, or declined at this host's deadline
-  (`gate-approval-unanswered`). A command its sandbox stopped, which Codex asks to run again without one, is
-  always decided fresh: what was allowed was a call the sandbox bounded. It is never granted for the rest of the session, never an amendment to
+  (`gate-approval-unanswered`). A command or a patch its sandbox stopped, which Codex asks to run again without
+  one, is always decided fresh: what was allowed was a call the sandbox bounded. So is a command approval that
+  states a reason. The residual: Codex's hook input does not say that a command asks to run outside the
+  sandbox from its first attempt, so where the agent gives no reason for asking, its approval is answered
+  from the hook's decision. An approval is never granted for the rest of the session, never an amendment to
   Codex's rules and never a root it may write under; a request for wider permissions is granted
   nothing, and a question for the user gets no answers. The approvals reviewer is pinned to the user,
   web search is off, and Codex's hook layer is forced on. The host never asks the app-server to run a

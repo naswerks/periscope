@@ -475,17 +475,34 @@ function retried(message: SDKMessage): NoticeItem {
 
 /** What the agent could not save as its process ended: lines of the conversation, or its own settings. */
 function writesLost(message: SDKMessage): NoticeItem {
-  const raw = message as { uuid?: unknown; error_code?: unknown; lost?: unknown };
+  const raw = message as {
+    uuid?: unknown;
+    error_code?: unknown;
+    lost?: unknown;
+    session_id?: unknown;
+    transcript_session_ids?: unknown;
+  };
   const lost = Array.isArray(raw.lost) ? (raw.lost as unknown[]) : [];
   const why = typeof raw.error_code === 'string' && raw.error_code !== '' ? ` (${raw.error_code})` : '';
+  // A process that began a new conversation after the loss names the earlier one, and this one only if it lost
+  // lines too. No list is this conversation's.
+  const conversations = Array.isArray(raw.transcript_session_ids)
+    ? (raw.transcript_session_ids as unknown[])
+    : [];
+  const thisOne = conversations.length === 0 || conversations.includes(raw.session_id);
+  const named = [
+    ...(lost.includes('transcript')
+      ? [`lines of ${thisOne ? 'this conversation' : 'an earlier conversation of this session'}`]
+      : []),
+    ...(lost.includes('global_config') ? ["changes to the agent's own settings"] : []),
+  ];
+  const what = named.length === 0 ? 'something the agent wrote was' : `${named.join(' and ')} were`;
   return {
     kind: 'notice',
     itemId: typeof raw.uuid === 'string' ? raw.uuid : 'session_writes_lost',
     turnId: null,
     level: 'warning',
-    text: lost.includes('transcript')
-      ? `lines of this conversation were not saved${why}, so a later resume may miss part of it`
-      : `changes to the agent's own settings were not saved${why}`,
+    text: `${what} not saved${why}${lost.includes('transcript') ? ', so a later resume may miss part of it' : ''}`,
     truncated: false,
   };
 }

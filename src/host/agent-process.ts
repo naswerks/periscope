@@ -752,7 +752,7 @@ export interface AgentProcessPosture {
 export const DEFAULT_AGENT_PROCESS_POSTURE: AgentProcessPosture = { agentProgressSummaries: true };
 
 /**
- * The one settings object this host composes, whole. Three keys, and no request reaches a fourth.
+ * The one settings object this host composes, whole. Four keys, and no request reaches a fifth.
  *
  * - `crossSessionInbound`: a message another session on this machine sends is refused, whatever this
  *   session's mode. This host's own prompts arrive on stdin and are not that lane.
@@ -762,18 +762,28 @@ export const DEFAULT_AGENT_PROCESS_POSTURE: AgentProcessPosture = { agentProgres
  * - `idleCompaction: false`, only beside a stated size. Left on, the agent also compacts a long conversation
  *   that sits idle, or as it resumes after its prompt cache expired, however far below the size it is; a
  *   session asked for with a size is compacted at that size and not before.
+ * - `env`, only beside a stated size, and only the one variable the agent reads that size from ahead of
+ *   every setting. A settings file's own `env` block can set it, and this one outranks them all; every other
+ *   variable a file sets stays in force.
  *
  * Pure, so what it composes can be checked. Exported for that, and for the pin that holds its keys to
- * these three; not on the public surface.
+ * these four; not on the public surface.
  */
 export function claudeSettings(autoCompactWindow: number | null): {
   crossSessionInbound: typeof CROSS_SESSION_INBOUND;
   autoCompactWindow?: number;
   idleCompaction?: false;
+  env?: { readonly CLAUDE_CODE_AUTO_COMPACT_WINDOW: string };
 } {
   return {
     crossSessionInbound: CROSS_SESSION_INBOUND,
-    ...(autoCompactWindow === null ? {} : { autoCompactWindow, idleCompaction: false as const }),
+    ...(autoCompactWindow === null
+      ? {}
+      : {
+          autoCompactWindow,
+          idleCompaction: false as const,
+          env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(autoCompactWindow) },
+        }),
   };
 }
 
@@ -891,11 +901,20 @@ export function startAgentProcess(
   request: AgentProcessRequest,
   posture: AgentProcessPosture = DEFAULT_AGENT_PROCESS_POSTURE,
 ): AgentProcess {
+  return startAgentProcessWith(query, request, posture);
+}
+
+/** `startAgentProcess` over a supplied starter. Exported for its tests; not on the public surface. */
+export function startAgentProcessWith(
+  start: typeof query,
+  request: AgentProcessRequest,
+  posture: AgentProcessPosture = DEFAULT_AGENT_PROCESS_POSTURE,
+): AgentProcess {
   // The live prompt queue's bound. Turns the agent has not consumed wait here; a controller that
   // sends past it is refused `prompt-queue-full` and the session is untouched.
   const input = new AsyncQueue<SDKUserMessage>(MAX_PENDING_PROMPTS);
 
-  const running: Query = query({ prompt: input, options: composeOptions(request, posture) });
+  const running: Query = start({ prompt: input, options: composeOptions(request, posture) });
   let closed = false;
 
   return {

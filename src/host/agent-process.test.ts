@@ -26,6 +26,7 @@ import {
   composeOptions,
   messagesOf,
   permissionModeProblem,
+  startAgentProcessWith,
   thinkingControl,
 } from './agent-process.js';
 
@@ -485,6 +486,8 @@ test('a session asked for with a window is compacted at it and not before: the s
     crossSessionInbound: 'refuse',
     autoCompactWindow: 1_000_000,
     idleCompaction: false,
+    // The agent reads this variable ahead of every setting, and a settings file's `env` block can set it.
+    env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1000000' },
   });
 });
 
@@ -506,4 +509,21 @@ test('a mode the agent did not take is a refusal naming the one in effect; one i
   assert.equal(permissionModeProblem('plan', { mode: 'plan' }), null);
   assert.equal(permissionModeProblem('plan', {}), null);
   assert.equal(permissionModeProblem('plan', undefined), null);
+});
+
+test('a running session refuses a mode the agent did not take', async () => {
+  let inForce: unknown = { mode: 'default' };
+  const running = {
+    async *[Symbol.asyncIterator]() {},
+    setPermissionMode: () => Promise.resolve(inForce),
+    close: () => undefined,
+  };
+  const agent = startAgentProcessWith(
+    (() => running) as unknown as Parameters<typeof startAgentProcessWith>[0],
+    request(),
+  );
+  await assert.rejects(agent.setPermissionMode('plan'), /the agent is in default; it did not take plan/);
+  inForce = { mode: 'plan' };
+  await agent.setPermissionMode('plan');
+  agent.close();
 });

@@ -883,6 +883,8 @@ test('regression: every other credential, home and command wrapper the agent CLI
     'CLAUDE_CODE_GOOGLE_CREDENTIAL_HOSTS',
     'CLAUDE_CODE_SKIP_GOOGLE_CREDENTIAL_CHECK',
     'CLAUDE_CONFIG_DIR',
+    'CLAUDE_CODE_SHELL',
+    'CLAUDE_CODE_GIT_BASH_PATH',
     'CLAUDE_CODE_SHELL_PREFIX',
     'CLAUDE_ENV_FILE',
     'BASH_ENV',
