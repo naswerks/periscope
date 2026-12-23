@@ -95,6 +95,16 @@ async function authored(): Promise<Written[]> {
     { readsShellDialect: true },
   );
   const forged = await asked(call({ localFindings: [{ rule: 'git-push', reading: 'posix' }] }));
+  const skillCommand = await asked(
+    call({
+      toolUseId: 'skill-command-1',
+      toolInput: { command: 'git push origin main' },
+      skillCommand: { skill: 'release', invokedBy: 'claude' },
+    }),
+  );
+  const outsideSandbox = await asked(
+    call({ runtime: 'codex', toolUseId: 'approval-2', outsideSandbox: true }),
+  );
   const base = withFindings as Record<string, unknown>;
   const finding = { rule: 'git-push', reading: 'posix' };
   return [
@@ -102,6 +112,8 @@ async function authored(): Promise<Written[]> {
     { name: 'with-findings', request: withFindings, valid: true },
     { name: 'with-findings-two-readings', request: twoReadings, valid: true },
     { name: 'forged-findings-removed', request: forged, valid: true },
+    { name: 'skill-command', request: skillCommand, valid: true },
+    { name: 'outside-sandbox', request: outsideSandbox, valid: true },
     {
       name: 'refused.too-many-findings',
       request: { ...base, localFindings: Array.from({ length: MAX_LOCAL_FINDINGS + 1 }, () => finding) },
@@ -115,6 +127,16 @@ async function authored(): Promise<Written[]> {
     {
       name: 'refused.empty-rule',
       request: { ...base, localFindings: [{ rule: '', reading: 'posix' }] },
+      valid: false,
+    },
+    {
+      name: 'refused.skill-command-with-no-skill',
+      request: { ...(skillCommand as object), skillCommand: { skill: '', invokedBy: 'claude' } },
+      valid: false,
+    },
+    {
+      name: 'refused.outside-sandbox-as-a-word',
+      request: { ...(outsideSandbox as object), outsideSandbox: 'yes' },
       valid: false,
     },
   ].map(({ name, request, valid }) => ({

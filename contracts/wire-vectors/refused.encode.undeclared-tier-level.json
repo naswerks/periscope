@@ -41,6 +41,6 @@
     }
   },
   "name": "refused.encode.undeclared-tier-level",
-  "protocolVersion": 21,
+  "protocolVersion": 22,
   "wire": null
 }

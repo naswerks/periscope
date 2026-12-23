@@ -83,6 +83,17 @@ test('a session becomes keyed by the id the agent reports, not one the host inve
   assert.ok(registry.get('agent-chosen-id').ok);
 });
 
+test('what a session was asked for reaches its process: the size its conversation may reach, or none', () => {
+  const fake = fakeAgents();
+  const registry = registryWith(fake.start);
+  registry.create({ cwd: 'C:/work', autoCompactWindow: 1_000_000 });
+  registry.create({ cwd: 'C:/work' });
+  assert.deepEqual(
+    fake.started.map((process) => process.request.autoCompactWindow),
+    [1_000_000, null],
+  );
+});
+
 test('open() queues the first turn before waiting — the ordering that would otherwise deadlock', async () => {
   const fake = fakeAgents();
   const registry = registryWith(fake.start);

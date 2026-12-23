@@ -170,6 +170,7 @@ export function codexRequestProblem(request: AgentProcessRequest): string | null
   }
   if (request.settingSources.length > 0)
     return "settingSources: Claude's settings tiers; Codex's are its home's";
+  if (request.autoCompactWindow !== null) return 'autoCompactWindow: Codex compacts at a size of its own';
   if (request.forwardSubagentText)
     return 'forwardSubagentText: a Codex sub-agent runs on a thread of its own';
   const mode = request.permissionMode;

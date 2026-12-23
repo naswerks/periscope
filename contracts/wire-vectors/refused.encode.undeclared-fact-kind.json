@@ -23,6 +23,6 @@
     }
   },
   "name": "refused.encode.undeclared-fact-kind",
-  "protocolVersion": 21,
+  "protocolVersion": 22,
   "wire": null
 }

@@ -30,7 +30,7 @@ import type {
   SessionNewEnv,
   SessionNewRequest,
 } from '../control/frames.js';
-import { DEFAULT_RUNTIME } from '../control/frames.js';
+import { AUTO_COMPACT_WINDOW_RANGE, DEFAULT_RUNTIME } from '../control/frames.js';
 import type { Result } from '../core/result.js';
 import { ok, refuse } from '../core/result.js';
 import type { SessionRequest } from '../sessions/registry.js';
@@ -270,6 +270,9 @@ function unsupportedKey(request: SessionNewRequest, entry: HostAgentEntry): stri
   if (request.forwardSubagentText === true) {
     return `forwardSubagentText: runtime ${runtime} runs a sub-agent on a thread of its own`;
   }
+  if (request.autoCompactWindow !== undefined && request.autoCompactWindow !== null) {
+    return `autoCompactWindow: runtime ${runtime} compacts at a size of its own`;
+  }
   const prompt = request.systemPrompt;
   if (prompt !== null && typeof prompt !== 'string') {
     const preset = typeof prompt === 'object' && !Array.isArray(prompt) ? prompt['preset'] : undefined;
@@ -387,6 +390,25 @@ export function readSessionRequest(
   if (request.forwardSubagentText !== null) composed['forwardSubagentText'] = request.forwardSubagentText;
   if (request.strictMcpConfig !== null) composed['strictMcpConfig'] = request.strictMcpConfig;
   if (request.model !== null) composed['model'] = request.model;
+  const compactAt = request.autoCompactWindow ?? null;
+  if (compactAt !== null) {
+    // An endpoint's own declaration states the window of the model behind it, and a larger one would let the
+    // conversation outgrow that model, so the two are never combined.
+    if ((request.endpoint ?? null) !== null) {
+      return refuse<ComposableRequest>(
+        'request-key-unsupported',
+        `autoCompactWindow: endpoint ${JSON.stringify(request.endpoint)} states the window of its own models; omit the key`,
+      );
+    }
+    if (compactAt < AUTO_COMPACT_WINDOW_RANGE.min || compactAt > AUTO_COMPACT_WINDOW_RANGE.max) {
+      return refuse<ComposableRequest>(
+        'frame-malformed',
+        `autoCompactWindow is ${compactAt}; the agent takes a whole number of tokens from ` +
+          `${AUTO_COMPACT_WINDOW_RANGE.min} to ${AUTO_COMPACT_WINDOW_RANGE.max}`,
+      );
+    }
+    composed['autoCompactWindow'] = compactAt;
+  }
   // Handed on as the SDK's own option type. A string, a list of strings and a preset object are all
   // legal, so there is no closed set to check and inventing one would refuse valid requests.
   if (request.systemPrompt !== null) composed['systemPrompt'] = request.systemPrompt;

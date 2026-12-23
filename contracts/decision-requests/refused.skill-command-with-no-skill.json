@@ -1,0 +1,32 @@
+{
+  "name": "refused.skill-command-with-no-skill",
+  "protocolVersion": 22,
+  "request": {
+    "toolName": "Bash",
+    "toolKind": "shell",
+    "shellDialect": "posix",
+    "runtime": "claude",
+    "toolUseId": "skill-command-1",
+    "toolInput": {
+      "command": "git push origin main"
+    },
+    "sessionId": "agent-session-1",
+    "sessionKey": "session-1",
+    "cwd": "/work/repo",
+    "agentId": null,
+    "agentType": null,
+    "skillCommand": {
+      "skill": "",
+      "invokedBy": "claude"
+    },
+    "localFindings": [
+      {
+        "rule": "git-push",
+        "reading": "posix"
+      }
+    ]
+  },
+  "expect": {
+    "valid": false
+  }
+}

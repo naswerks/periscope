@@ -71,6 +71,7 @@ function request(overrides: Partial<AgentProcessRequest> = {}): AgentProcessRequ
     systemPrompt: null,
     effort: null,
     permissionMode: null,
+    autoCompactWindow: null,
     ...overrides,
   };
 }

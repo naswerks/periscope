@@ -92,16 +92,20 @@ const holdEntryId = (toolUseId: string): string => `permission:${toolUseId}`;
  * says the tool started, and a second transition saying it was permitted would be one fact recorded
  * twice — which is how a trace stops being countable. A held allow is different: an entry was
  * opened, so it has to be closed, and that close is a real event with a real duration behind it.
+ *
+ * An allow of a skill's own command is recorded, held or not: no other hook fires for it, so nothing else
+ * on the record says it ran.
  */
 export function gateTransitions(outcome: GateOutcome): TransitionRequest[] {
   const { request } = outcome;
   const entryId = holdEntryId(request.toolUseId);
 
-  // The event that fired is `PreToolUse`. Naming `PermissionRequest` or `PermissionDenied` here
-  // would be truer to the concept and false about the world — observed, neither of those hooks fires
-  // for a hook-authored decision — and a trace that names an event which never happened teaches its
-  // next reader something untrue.
-  const onTheHook = (detail: string): TransitionCause => ({ kind: 'hook', event: 'PreToolUse', detail });
+  // The event that fired: `PreToolUse`, or the skill's own for a command it runs as it loads. Naming
+  // `PermissionRequest` or `PermissionDenied` here would be truer to the concept and false about the world
+  // — observed, neither of those hooks fires for a hook-authored decision — and a trace that names an event
+  // which never happened teaches its next reader something untrue.
+  const event = request.skillCommand === undefined ? 'PreToolUse' : 'PreSkillShellCommand';
+  const onTheHook = (detail: string): TransitionCause => ({ kind: 'hook', event, detail });
 
   if (outcome.kind === 'holding') {
     return [
@@ -121,7 +125,18 @@ export function gateTransitions(outcome: GateOutcome): TransitionRequest[] {
   const closeIfHeld = outcome.held ? ({ op: 'close', entryId } as const) : null;
 
   if (outcome.kind === 'allow') {
-    if (!outcome.held) return [];
+    if (!outcome.held) {
+      return request.skillCommand === undefined
+        ? []
+        : [
+            {
+              to: 'working',
+              cause: onTheHook(
+                `a ${request.toolName} command of the skill ${request.skillCommand.skill} was allowed as it loads`,
+              ),
+            },
+          ];
+    }
     return [
       {
         to: 'working',

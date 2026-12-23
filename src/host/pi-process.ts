@@ -133,6 +133,7 @@ export function piRequestProblem(request: AgentProcessRequest): string | null {
   if (request.settingSources.length > 0) {
     return "settingSources: Claude's settings tiers; pi reads its runner-owned agent home and no workspace's settings";
   }
+  if (request.autoCompactWindow !== null) return 'autoCompactWindow: pi compacts at a size of its own';
   if (request.forwardSubagentText) return 'forwardSubagentText: pi has no built-in sub-agents';
   if (request.permissionMode !== null) {
     return `permissionMode ${request.permissionMode}: pi has no permission modes; every call asks this host`;

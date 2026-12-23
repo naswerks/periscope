@@ -511,9 +511,9 @@ export const REFUSAL_REASONS = [
   // paths where a call can still run without one. Every name below but the first is a degrade: an
   // observation that a call went on undecided, or that the session lost a guarantee, raised on the
   // session's state lane when it occurs and never stopping the session. None of them is
-  // `permission-decision-unavailable`, which means the tool did not run. When the hook fails, the
-  // runtime goes on as if it had allowed the call: the call runs where the session's mode asks no
-  // approval, and otherwise reaches the approval channel, which this host decides afresh.
+  // `permission-decision-unavailable`, which means the tool did not run. This host's own hook is written
+  // to block when it fails, which is that refusal; the three hook failures below are a hook defined in its
+  // place that let its call proceed.
   //
   //   codex-hook-not-active        Refused: the open ends because this host's own hook is not installed,
   //                                trusted and enabled for the session, its channel could not listen, or

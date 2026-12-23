@@ -125,7 +125,7 @@ export function codexDeadlineOrderRefusal(decisionTimeoutMs: number): string | n
   return (
     `decisionTimeoutMs (${decisionTimeoutMs}ms) leaves no room inside Codex's hook: the hook waits it plus ` +
     `${HOOK_DEADLINE_MARGIN_MS}ms and must answer by ${MAX_HOOK_DEADLINE_MS}ms, inside the hook timeout Codex ` +
-    'enforces, after which Codex goes on as if the hook had allowed the call. Set decisionTimeoutMs below ' +
+    'enforces, after which Codex blocks the call with no decision from this host. Set decisionTimeoutMs below ' +
     `${MAX_HOOK_DEADLINE_MS - HOOK_DEADLINE_MARGIN_MS}ms for a Codex session.`
   );
 }
@@ -222,14 +222,17 @@ export function createCodexSessionGate(options: CodexSessionGateOptions): CodexS
     decided: (toolUseId) => cache.wasDecided(toolUseId),
     raise,
     takeWrittenInput: (itemId) => approvals.takeWrittenInput(itemId),
-    blockedByHook: (toolUseId, reason) => {
-      // The hook blocked a call it never asked about: no channel, a channel it could not reach, or its
-      // own deadline. The call did not run; the outcome says which of those it was.
+    blockedByHook: (toolUseId, reason, failed) => {
+      // The hook blocked a call it never asked about (no channel, a channel it could not reach, or its own
+      // deadline), or it failed and Codex blocked the call for it. The call did not run; the outcome says
+      // which of those it was.
       const request = { ...unreadableRequest(options.sessionKey, CODEX_RUNTIME), toolUseId };
       const expired = reason.startsWith(`${HOOK_EXPIRY_EVENT}:`);
       const blocked: Refusal = refusal(
         'permission-decision-unavailable',
-        `the hook blocked call ${toolUseId} without a decision from this host: ${reason}`,
+        failed
+          ? `the hook failed for call ${toolUseId}, so Codex blocked it: ${reason}`
+          : `the hook blocked call ${toolUseId} without a decision from this host: ${reason}`,
       );
       cache.decided(toolUseId);
       try {

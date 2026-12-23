@@ -36,7 +36,7 @@ agent session ([gate.md](docs/gate.md)). So bypass is chosen when a session open
 running session that did not start in it.
 
 Every Claude session is started refusing messages another session on this machine sends it
-(`crossSessionInbound: 'refuse'`, the one setting the host composes, which no controller can change).
+(`crossSessionInbound: 'refuse'`, which no controller can change).
 Left unset, the CLI delivers such a message when the two sessions' permission modes match, so a
 bypass-mode session the operator runs elsewhere on the machine could reach a session this host runs in
 bypass. The host's own prompts arrive on the agent's input and are not that lane. What the setting is
@@ -371,9 +371,9 @@ the Codex gate). What holds, and what does not:
 
 - **Periscope's hook decides each call, and fails closed itself.** Codex runs the `periscope hook codex`
   command before each tool call; it asks this host over a per-session named pipe or Unix socket (never
-  a TCP port) and writes either nothing (proceed) or a deny. Codex lets a call proceed whenever a hook
-  fails (times out, crashes, writes output it does not accept), so the command answers deny on every
-  failure of its own, inside Codex's timeout. A session opens only when periscope's hook is listed
+  a TCP port) and writes either nothing (proceed) or a deny. The command answers deny on every failure of
+  its own, inside Codex's timeout, and the hook is written so that a failure the command cannot answer (it
+  timed out, crashed, or wrote output Codex does not accept) blocks the call too (`onFailure: 'block'`). A session opens only when periscope's hook is listed
   trusted and enabled for it (`codex-hook-not-active` otherwise), and the host trusts it over the wire
   exactly as Codex's own interface does.
 - **The hook runs unsandboxed, with the app-server's whole environment.** It is a plain child process,
@@ -383,9 +383,9 @@ the Codex gate). What holds, and what does not:
   memory: what the token buys is asking the gate about a call, which runs nothing and grants nothing.
   Every answer carries an HMAC keyed by the token, so a process that takes over the channel's name
   cannot answer allow. The controller's credential never leaves the host.
-- **The residual, named.** A call can still run undecided: when the hook fails (`gate-hook-timed-out`,
-  `gate-hook-unspawnable`, `gate-hook-output-rejected`) in a mode that asks no approval (in one that
-  does, the call reaches the approval channel, which the gate decides afresh), when a call starts or proceeds with no decision
+- **The residual, named.** A call can still run undecided: when a hook defined in periscope's place fails
+  and lets its call proceed (`gate-hook-timed-out`, `gate-hook-unspawnable`,
+  `gate-hook-output-rejected`), when a call starts or proceeds with no decision
   from this host (`gate-hook-missing`), and on the calls no hook sees: input written to a running
   command, a hosted web search, an image generation (`gate-unhooked-call`). An approval Codex's own
   reviewer decided is `gate-approval-auto-reviewed`. A hook periscope did not install
@@ -394,7 +394,11 @@ the Codex gate). What holds, and what does not:
   is an observation on the session's record; none stops a session.
 - **Codex's approvals are decided by the same gate.** An approval Codex asks for is answered from the
   hook's decision for that call, or decided fresh, or declined at this host's deadline
-  (`gate-approval-unanswered`). It is never granted for the rest of the session, never an amendment to
+  (`gate-approval-unanswered`). A command or a patch its sandbox stopped, which Codex asks to run again without
+  one, is always decided fresh: what was allowed was a call the sandbox bounded. So is a command approval that
+  states a reason. The residual: Codex's hook input does not say that a command asks to run outside the
+  sandbox from its first attempt, so where the agent gives no reason for asking, its approval is answered
+  from the hook's decision. An approval is never granted for the rest of the session, never an amendment to
   Codex's rules and never a root it may write under; a request for wider permissions is granted
   nothing, and a question for the user gets no answers. The approvals reviewer is pinned to the user,
   web search is off, and Codex's hook layer is forced on. The host never asks the app-server to run a
@@ -944,10 +948,10 @@ stops being true.
 
 |                                  |                                                                                    |
 | -------------------------------- | ---------------------------------------------------------------------------------- |
-| `@anthropic-ai/claude-agent-sdk` | **0.3.325**, pinned exactly, no caret                                              |
-| Bundled Claude Code CLI          | **2.1.325**                                                                        |
+| `@anthropic-ai/claude-agent-sdk` | **0.3.357**, pinned exactly, no caret                                              |
+| Bundled Claude Code CLI          | **2.1.357**                                                                        |
 | Node                             | 22 or later, and CI runs 22 and 24 on both Linux and Windows                       |
-| Codex app-server                 | **0.169.0**, pinned; any other version is listed unavailable                       |
+| Codex app-server                 | **0.180.0**, pinned; any other version is listed unavailable                       |
 | Qwen Code CLI                    | **0.27.3**, pinned; any other version is listed unavailable                        |
 | pi                               | **1.5.2**, pinned; any other version is listed unavailable                         |
 | `@github/copilot-sdk`            | **1.0.34**, your install, pinned; any other is listed unavailable                  |

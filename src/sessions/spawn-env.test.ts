@@ -854,3 +854,49 @@ test('control: the floor never touches inheritance; a proxy and a certificate di
   assert.equal(env['SSL_CERT_DIR'], '/etc/ssl/certs');
   assert.equal(env['PATH'], 'p');
 });
+
+test('regression: every other credential, home and command wrapper the agent CLI reads is beneath the floor, by exact name', () => {
+  const names = [
+    'CLAUDE_CODE_MANAGED_SETTINGS_PATH',
+    'CLAUDE_CODE_LAUNCH_FOLDER_PLUGINS_TRUSTED',
+    'CLAUDE_API_KEY',
+    'CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR',
+    'CLAUDE_CODE_OAUTH_REFRESH_TOKEN',
+    'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
+    'CLAUDE_CODE_SESSION_ACCESS_TOKEN',
+    'CLAUDE_CODE_SESSION_IDENTITY_TOKEN',
+    'CLAUDE_CODE_GATEWAY_TOKEN',
+    'CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR',
+    'CLAUDE_CODE_ARTIFACTS_API_TOKEN',
+    'CLAUDE_CODE_MEMORY_API_TOKEN',
+    'CLAUDE_CODE_MESSAGING_TOKEN',
+    'CLAUDE_CODE_SLACK_TAG_TOKEN',
+    'CLAUDE_CODE_HFI_BEARER_TOKEN',
+    'CLAUDE_CODE_MCP_SERVE_AUTH_TOKEN',
+    'CLAUDE_CODE_WEBSOCKET_AUTH_FILE_DESCRIPTOR',
+    'CLAUDE_BRIDGE_OAUTH_TOKEN',
+    'CLAUDE_TRUSTED_DEVICE_TOKEN',
+    'CLAUDE_SESSION_INGRESS_TOKEN_FILE',
+    'MCP_CLIENT_SECRET',
+    'CLAUDE_CODE_API_BASE_URL',
+    'CLAUDE_CODE_PROXY_URL',
+    'CLAUDE_CODE_GOOGLE_CREDENTIAL_HOSTS',
+    'CLAUDE_CODE_SKIP_GOOGLE_CREDENTIAL_CHECK',
+    'CLAUDE_CONFIG_DIR',
+    'CLAUDE_CODE_SHELL',
+    'CLAUDE_CODE_GIT_BASH_PATH',
+    'CLAUDE_CODE_SHELL_PREFIX',
+    'CLAUDE_ENV_FILE',
+    'BASH_ENV',
+  ];
+  assert.deepEqual(envKeysBeneathFloor(names, EXTRA_ENV_FLOOR), names);
+  for (const key of names) assert.ok(EXTRA_ENV_FLOOR.includes(key), `${key} is not an exact floor entry`);
+  // Control: exact names, not families. What a controller or a repository has a use for stays above it.
+  const above = [
+    'CLAUDE_CODE_WEB_SEARCH_MODEL',
+    'CLAUDE_CODE_AUTO_COMPACT_WINDOW',
+    'MCP_TIMEOUT',
+    'BASH_MAX_TIMEOUT_MS',
+  ];
+  assert.deepEqual(envKeysBeneathFloor(above, EXTRA_ENV_FLOOR), []);
+});

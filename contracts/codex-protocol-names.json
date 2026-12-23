@@ -1,6 +1,6 @@
 {
-  "release": "rust-v0.169.0",
-  "version": "0.169.0",
+  "release": "rust-v0.180.0",
+  "version": "0.180.0",
   "notifications": [
     {
       "method": "error",
@@ -95,6 +95,10 @@
       "experimental": false
     },
     {
+      "method": "thread/sample/textDelta",
+      "experimental": true
+    },
+    {
       "method": "turn/started",
       "experimental": false
     },
@@ -160,6 +164,10 @@
     },
     {
       "method": "process/outputDelta",
+      "experimental": true
+    },
+    {
+      "method": "thread/search/partial",
       "experimental": true
     },
     {
@@ -389,10 +397,6 @@
       "experimental": false
     },
     {
-      "method": "currentTime/read",
-      "experimental": true
-    },
-    {
       "method": "applyPatchApproval",
       "experimental": false
     },
@@ -560,6 +564,10 @@
       "experimental": false
     },
     {
+      "method": "thread/environment/attach",
+      "experimental": true
+    },
+    {
       "method": "thread/settings/update",
       "experimental": true
     },
@@ -668,6 +676,18 @@
       "experimental": true
     },
     {
+      "method": "thread/search/stream",
+      "experimental": true
+    },
+    {
+      "method": "thread/search/cancel",
+      "experimental": true
+    },
+    {
+      "method": "thread/search/stream/cancel",
+      "experimental": true
+    },
+    {
       "method": "thread/searchOccurrences",
       "experimental": true
     },
@@ -688,11 +708,19 @@
       "experimental": false
     },
     {
+      "method": "thread/metadata/list",
+      "experimental": true
+    },
+    {
       "method": "thread/items/list",
       "experimental": false
     },
     {
       "method": "thread/items/read",
+      "experimental": true
+    },
+    {
+      "method": "thread/images/read",
       "experimental": true
     },
     {
@@ -800,6 +828,10 @@
       "experimental": false
     },
     {
+      "method": "fs/createUniqueDirectory",
+      "experimental": true
+    },
+    {
       "method": "fs/getMetadata",
       "experimental": false
     },
@@ -876,6 +908,10 @@
       "experimental": true
     },
     {
+      "method": "thread/realtime/list",
+      "experimental": true
+    },
+    {
       "method": "thread/realtime/listVoices",
       "experimental": true
     },
@@ -905,6 +941,10 @@
     },
     {
       "method": "modelProvider/config/write",
+      "experimental": false
+    },
+    {
+      "method": "modelProvider/default/set",
       "experimental": false
     },
     {
@@ -1032,6 +1072,10 @@
       "experimental": false
     },
     {
+      "method": "accountSession/add",
+      "experimental": true
+    },
+    {
       "method": "accountSession/list",
       "experimental": true
     },
@@ -1060,7 +1104,19 @@
       "experimental": false
     },
     {
+      "method": "account/voiceSettings/read",
+      "experimental": true
+    },
+    {
+      "method": "account/voiceSettings/write",
+      "experimental": true
+    },
+    {
       "method": "account/workspaceMessages/read",
+      "experimental": false
+    },
+    {
+      "method": "account/organizationMessages/dismiss",
       "experimental": false
     },
     {

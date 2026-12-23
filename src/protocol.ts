@@ -173,6 +173,7 @@ export {
 } from './state/model.js';
 
 export {
+  AUTO_COMPACT_WINDOW_RANGE,
   CACHE_TTLS,
   COMPACTION_OUTCOMES,
   COMPACTION_STATUSES,
@@ -322,6 +323,7 @@ export type {
   DecisionRequest,
   LocalFinding,
   ShellDialect,
+  SkillCommand,
   ToolKind,
 } from './gate/decision.js';
 export {

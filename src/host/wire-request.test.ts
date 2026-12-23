@@ -62,7 +62,7 @@ const DECLARED_ENDPOINT: ModelEndpoint = {
   authToken: () => 'example-token',
 };
 
-/** Every wire key at once, for the anti-drop check and its twin. */
+/** Every wire key at once but one, for the anti-drop check and its twin: an endpoint states its own window. */
 const EVERY_KEY = sessionNewRequest({
   resume: 'session-abc',
   fork: true,
@@ -82,6 +82,9 @@ const EVERY_KEY = sessionNewRequest({
   endpoint: 'example-endpoint',
 });
 
+/** The same request on the runtime's own route, with the window an endpoint would have stated. */
+const WINDOWED: typeof EVERY_KEY = { ...EVERY_KEY, endpoint: null, autoCompactWindow: 1_000_000 };
+
 test('every declared wire key is one this narrowing knows how to carry', () => {
   // The anti-drop check. A field added to the wire type and forgotten here would be accepted by
   // the codec, arrive intact, and then be silently discarded — the exact failure this file exists to
@@ -91,9 +94,11 @@ test('every declared wire key is one this narrowing knows how to carry', () => {
   const read = readSessionRequest(asked, EXTRA_ENV_FLOOR, ['NAS_X', 'NAS_Y'], [DECLARED_ENDPOINT]);
   assert.equal(read.ok, true, read.ok ? '' : `${read.refusal.reason}: ${read.refusal.detail}`);
   const composed = read.ok ? (read.value as Record<string, unknown>) : {};
+  const windowed = readSessionRequest(WINDOWED, EXTRA_ENV_FLOOR, ['NAS_X', 'NAS_Y'], [DECLARED_ENDPOINT]);
+  assert.equal(windowed.ok && windowed.value.autoCompactWindow, 1_000_000);
 
   assert.deepEqual(
-    Object.keys(composed).sort(),
+    [...new Set([...Object.keys(composed), ...Object.keys(windowed.ok ? windowed.value : {})])].sort(),
     Object.keys(SESSION_NEW_REQUEST_KEYS).sort(),
     'a declared wire key was dropped on the way in, or an undeclared one was invented',
   );
@@ -788,4 +793,30 @@ test("the variables an endpoint sets refuse on a controller's lanes while undecl
       }
     }
   }
+});
+
+test('a compaction window the agent takes is carried; one it does not is refused by name, before a process exists', () => {
+  for (const window of [100_000, 1_000_000]) {
+    const read = readSessionRequest(sessionNewRequest({ autoCompactWindow: window }));
+    assert.equal(read.ok && read.value.autoCompactWindow, window);
+  }
+  for (const window of [99_999, 1_000_001]) {
+    const read = readSessionRequest(sessionNewRequest({ autoCompactWindow: window }));
+    assert.equal(read.ok, false);
+    assert.equal(!read.ok && read.refusal.reason, 'frame-malformed');
+    assert.match(read.ok ? '' : read.refusal.detail, /100000 to 1000000/);
+  }
+  const unasked = readSessionRequest(sessionNewRequest({ autoCompactWindow: null }));
+  assert.deepEqual(unasked.ok ? unasked.value : null, {}, "null is the agent's own default");
+});
+
+test("a compaction window beside an endpoint is refused: the endpoint's own declaration states its model's window", () => {
+  const read = readSessionRequest(
+    sessionNewRequest({ autoCompactWindow: 1_000_000, endpoint: DECLARED_ENDPOINT.name }),
+    undefined,
+    undefined,
+    [DECLARED_ENDPOINT],
+  );
+  assert.equal(!read.ok && read.refusal.reason, 'request-key-unsupported');
+  assert.match(read.ok ? '' : read.refusal.detail, /autoCompactWindow.*example-endpoint/);
 });

@@ -407,3 +407,79 @@ test("a composed Claude session: the prompt hook's items, then a call the gate d
   });
   assert.deepEqual([...new Set(runtimes)], ['claude'], "a Claude session's items name their runtime");
 });
+
+test('a reply that broke off says so on its text; a finished one says nothing', () => {
+  const cut = message({
+    type: 'assistant',
+    uuid: 'a-cut',
+    session_id: 'agent-session-1',
+    parent_tool_use_id: null,
+    aborted: true,
+    message: {
+      id: 'msg-cut',
+      model: 'claude-opus-5',
+      content: [{ type: 'text', text: 'The answer is' }],
+      usage: {},
+    },
+  });
+  const [broken] = new ClaudeItemFill('handle-1').fromMessage(cut);
+  assert.deepEqual(broken, {
+    kind: 'agent_text',
+    itemId: 'a-cut:0',
+    turnId: null,
+    text: 'The answer is',
+    final: null,
+    truncated: false,
+    aborted: true,
+  });
+  const [whole] = new ClaudeItemFill('handle-1').fromMessage(
+    assistant('a-whole', [{ type: 'text', text: 'Done.' }]),
+  );
+  assert.equal(whole !== undefined && 'aborted' in whole, false);
+});
+
+test('writes the agent lost are a warning that names what a later resume may miss', () => {
+  const lost = (what: string[]): AgentItem | undefined =>
+    new ClaudeItemFill('handle-1').fromMessage(
+      message({
+        type: 'system',
+        subtype: 'session_writes_lost',
+        uuid: 'w-1',
+        error_code: 'ENOSPC',
+        lost: what,
+      }),
+    )[0];
+  assert.deepEqual(lost(['transcript', 'global_config']), {
+    kind: 'notice',
+    itemId: 'w-1',
+    turnId: null,
+    level: 'warning',
+    text:
+      "lines of this conversation and changes to the agent's own settings were not saved (ENOSPC), " +
+      'so a later resume may miss part of it',
+    truncated: false,
+  });
+  const both = lost(['transcript', 'global_config']);
+  assert.equal(both?.kind === 'notice' && both.itemId, 'w-1');
+  const settings = lost(['global_config']);
+  assert.equal(
+    settings?.kind === 'notice' && settings.text,
+    "changes to the agent's own settings were not saved (ENOSPC)",
+  );
+  const told = (more: Record<string, unknown>): string | false => {
+    const [item] = new ClaudeItemFill('handle-1').fromMessage(
+      message({ type: 'system', subtype: 'session_writes_lost', uuid: 'w-2', session_id: 'now', ...more }),
+    );
+    return item?.kind === 'notice' && item.text;
+  };
+  // A process that began a new conversation after the loss names the earlier one alone.
+  assert.equal(
+    told({ lost: ['transcript'], transcript_session_ids: ['before'] }),
+    'lines of an earlier conversation of this session were not saved, so a later resume may miss part of it',
+  );
+  assert.equal(
+    told({ lost: ['transcript'], transcript_session_ids: ['before', 'now'] }),
+    'lines of this conversation were not saved, so a later resume may miss part of it',
+  );
+  assert.equal(told({ lost: ['a-later-kind'] }), 'something the agent wrote was not saved');
+});

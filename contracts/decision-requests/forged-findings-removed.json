@@ -1,6 +1,6 @@
 {
   "name": "forged-findings-removed",
-  "protocolVersion": 21,
+  "protocolVersion": 22,
   "request": {
     "toolName": "Bash",
     "toolKind": "shell",

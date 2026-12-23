@@ -14,11 +14,18 @@
  * server asks for is declined, and a question for a person gets no answers, because nobody sits on this
  * lane to type one.
  *
- * Three shapes are not answered from the hook's decision. Input written to a running command reaches
+ * Five shapes are not answered from the hook's decision. Input written to a running command reaches
  * Codex as an approval carrying the command's own item id, which the hook decided as a launch, so it is
- * always decided fresh. A command Codex's own requirements mark for a fresh decision (`humanCommand`) is
- * decided fresh too; the app-server sends one only to a connection that opted into experimental API,
- * which this host never does, and refuses the call otherwise. And an MCP tool approval names no call: it
+ * always decided fresh. A command the sandbox stopped, which Codex asks to run again without one, carries
+ * the first attempt's item id and an approval id of its own; what was allowed was a call the sandbox
+ * bounded, so it is decided fresh too, saying so (`outsideSandbox`). A patch the sandbox stopped is asked
+ * about again under the same item id and no id of its own; what tells it from the patch's first approval is
+ * the reason Codex gives, which a first one never has. A command approval that states a reason is decided
+ * fresh as well, with the reason beside the command: it is the agent's own for asking to run outside the
+ * sandbox at once, or a rule's, and the hook that decided the call was told neither. A command Codex's own
+ * requirements mark for a fresh decision (`humanCommand`) is decided fresh too; the app-server sends one
+ * only to a connection that opted into experimental API, which this host never does, and refuses the call
+ * otherwise. And an MCP tool approval names no call: it
  * is tied to the call that started on the same server, and when several are pending there, each is
  * decided and the approval is accepted only if every one of them was allowed.
  */
@@ -281,8 +288,19 @@ export class CodexApprovals {
         await this.#fresh(this.#request('Bash', approvalId, { command, cwd }, cwd), signal),
       );
     }
-    if (cached !== null && cached.request.toolName === 'Bash') return decisionWord(cached);
-    return decisionWord(await this.#fresh(this.#request('Bash', itemId, { command, cwd }, cwd), signal));
+    const reason = text(params['reason']);
+    const toolInput = { command, cwd, ...(reason === null ? {} : { reason }) };
+    const retryId = text(params['approvalId']);
+    if (retryId !== null && retryId !== itemId) {
+      return decisionWord(
+        await this.#fresh(
+          { ...this.#request('Bash', retryId, toolInput, cwd), outsideSandbox: true },
+          signal,
+        ),
+      );
+    }
+    if (reason === null && cached !== null && cached.request.toolName === 'Bash') return decisionWord(cached);
+    return decisionWord(await this.#fresh(this.#request('Bash', itemId, toolInput, cwd), signal));
   }
 
   async #fileChange(params: JsonObject, signal: AbortSignal): Promise<'accept' | 'decline' | 'cancel'> {
@@ -297,7 +315,9 @@ export class CodexApprovals {
       movePath: text(record(change['kind'])['move_path']),
     }));
     const cached = this.#options.cache.take(turnId, itemId);
+    const reason = text(params['reason']);
     if (
+      reason === null &&
       cached !== null &&
       (cached.request.toolName === 'apply_patch' || cached.request.toolName === 'Bash')
     ) {
@@ -306,8 +326,12 @@ export class CodexApprovals {
     // `grantRoot` is never honoured: the patch's own files are what is decided.
     const toolInput = {
       changes: changes.map((change) => (change.movePath === null ? { path: change.path } : change)),
+      ...(reason === null ? {} : { reason }),
     };
-    return decisionWord(await this.#fresh(this.#request('apply_patch', itemId, toolInput, null), signal));
+    const request = this.#request('apply_patch', itemId, toolInput, null);
+    return decisionWord(
+      await this.#fresh(reason === null ? request : { ...request, outsideSandbox: true }, signal),
+    );
   }
 
   async #elicitation(

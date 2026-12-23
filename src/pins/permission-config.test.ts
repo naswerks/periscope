@@ -36,7 +36,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { sourceFiles } from './walk.js';
-import { SHADOWING_LANES } from '../host/agent-process.js';
+import { SHADOWING_LANES, claudeSettings } from '../host/agent-process.js';
 
 /**
  * The nine that have no legitimate appearance anywhere in this package.
@@ -159,13 +159,15 @@ const NOT_OPTIONS: readonly { readonly file: string; readonly option: string }[]
 ];
 
 /**
- * The one `settings` the package composes: a Claude session's, in `composeOptions`, an object literal
- * whose only key is `crossSessionInbound`, set to the host's constant. The key refuses a message another
- * session on the machine sends, so it can only close a lane; no request key reaches it. The allowance is
- * the literal's shape: a second key, a spread, a value from anywhere else or a second site is a violation
- * like any other.
+ * The one `settings` the package composes: a Claude session's, in `composeOptions`, whole from
+ * `claudeSettings`, whose keys the test below holds to four. `crossSessionInbound` is the host's constant
+ * and refuses a message another session on the machine sends, so it can only close a lane.
+ * `autoCompactWindow` is a number the wire reader checked, and says when a conversation is summarised;
+ * `idleCompaction` is a constant beside it, and says that it is not summarised sooner; and `env` holds the
+ * one variable that number is read from ahead of every setting, and no other. None can answer a permission. The allowance is the call's shape: any other argument, a literal, a spread or a second site is
+ * a violation like any other.
  */
-const INBOUND_ONLY = /^\s*settings: \{ crossSessionInbound: CROSS_SESSION_INBOUND \},$/;
+const INBOUND_ONLY = /^\s*settings: claudeSettings\(request\.autoCompactWindow\),$/;
 const INBOUND_MODULE = 'host/agent-process.ts';
 
 /** Whether `line` of the module at `path` is the inbound allowance. */
@@ -200,18 +202,41 @@ test('regression: nothing in this package sets an option that could answer a per
 });
 
 test('control: the inbound allowance matches its one shape and nothing wider', () => {
-  const allowed = '    settings: { crossSessionInbound: CROSS_SESSION_INBOUND },';
+  const allowed = '    settings: claudeSettings(request.autoCompactWindow),';
   assert.equal(inboundAllowed(INBOUND_MODULE, allowed), true);
   assert.equal(inboundAllowed('host/host.ts', allowed), false, 'the allowance is held to its one module');
   for (const wider of [
     "    settings: { crossSessionInbound: 'accept' },",
-    '    settings: { crossSessionInbound: CROSS_SESSION_INBOUND, permissions: { allow: [] } },',
-    '    settings: { ...request.settings, crossSessionInbound: CROSS_SESSION_INBOUND },',
+    '    settings: { ...claudeSettings(request.autoCompactWindow), permissions: { allow: [] } },',
+    '    settings: claudeSettings(request.settings),',
     '    settings: request.settings,',
   ]) {
     assert.equal(inboundAllowed(INBOUND_MODULE, wider), false, `the allowance admits: ${wider}`);
     assert.equal(SETS.exec(wider)?.[1], 'settings', `the scan does not see: ${wider}`);
   }
+});
+
+test('the settings this host composes hold four keys, whatever is asked, and the last three only when a window is', () => {
+  assert.deepEqual(claudeSettings(null), { crossSessionInbound: 'refuse' });
+  assert.deepEqual(claudeSettings(1_000_000), {
+    crossSessionInbound: 'refuse',
+    autoCompactWindow: 1_000_000,
+    idleCompaction: false,
+    env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1000000' },
+  });
+  // A request that smuggles an object where the number goes adds no key of its own.
+  const smuggled = claudeSettings({ permissions: { allow: ['Bash'] } } as unknown as number);
+  assert.deepEqual(Object.keys(smuggled).sort(), [
+    'autoCompactWindow',
+    'crossSessionInbound',
+    'env',
+    'idleCompaction',
+  ]);
+  assert.deepEqual(
+    smuggled.env,
+    { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '[object Object]' },
+    'a word, never a rule',
+  );
 });
 
 test('regression: permissionMode travels only through the wire, reader and process path, never a settings file or a rule list', () => {

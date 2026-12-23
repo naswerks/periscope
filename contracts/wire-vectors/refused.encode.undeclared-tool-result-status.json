@@ -37,6 +37,6 @@
     }
   },
   "name": "refused.encode.undeclared-tool-result-status",
-  "protocolVersion": 21,
+  "protocolVersion": 22,
   "wire": null
 }

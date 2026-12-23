@@ -74,10 +74,10 @@ The fourth starts the host, in the foreground, until you stop it:
 ```
 [host] periscope 1.12.0 · host ph-8cb226ae… (paired; configured build-box) · credential paired · workspace none · config file ~/.periscope/config.json
 [credential] paired as ph-8cb226ae… - the paired credential is presented on every dial
-[agent] Claude Code 2.1.325 (agent SDK 0.3.325), 12 model(s) in the hello
+[agent] Claude Code 2.1.357 (agent SDK 0.3.357), 12 model(s) in the hello
 [link] idle -> connecting (start_requested)
 [link] connecting -> open (socket_connected)
-[link] open -> accepted (hello_completed) — protocol v20
+[link] open -> accepted (hello_completed) — protocol v22
 ```
 
 Before it dials, the host asks the agent which models it offers, without sending a prompt, and the
@@ -155,9 +155,9 @@ anything. The figure for a release is in [`CHANGELOG.md`](CHANGELOG.md).
 
 |                                  |                                                                              |
 | -------------------------------- | ---------------------------------------------------------------------------- |
-| `@anthropic-ai/claude-agent-sdk` | **0.3.325**, pinned exactly, no caret                                        |
-| Claude Code CLI                  | **2.1.325** (bundled with that SDK)                                          |
-| Codex app-server                 | **0.169.0**, pinned, when configured                                         |
+| `@anthropic-ai/claude-agent-sdk` | **0.3.357**, pinned exactly, no caret                                        |
+| Claude Code CLI                  | **2.1.357** (bundled with that SDK)                                          |
+| Codex app-server                 | **0.180.0**, pinned, when configured                                         |
 | Qwen Code CLI                    | **0.27.3**, pinned, when configured                                          |
 | pi CLI                           | **1.5.2**, pinned, when configured                                           |
 | `@github/copilot-sdk`            | **1.0.34**, the operator's install, pinned, when configured                  |

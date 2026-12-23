@@ -1,5 +1,5 @@
 /**
- * The gate: `options.hooks.PreToolUse` as the permission mechanism.
+ * The gate: `options.hooks.PreToolUse` as the permission mechanism, and `PreSkillShellCommand` beside it.
  *
  * Why the hook and not `canUseTool`, settled by execution rather than by reading. The hook fires
  * for every tool call — MCP tools and calls inside spawned subagents included, carrying
@@ -9,11 +9,20 @@
  * embedder chooses, so a gate built on `canUseTool` would silently not run on somebody else's setup
  * — and a refusal that does not happen leaves no trace saying so.
  *
- * A hook that throws is fail-open. The CLI treats a throwing handler as absent rather than as a
- * denial, so under `bypassPermissions` — where nothing else is left to say no — a bug in this file
- * would be an open door. Every path here is inside a `try/catch` that returns an explicit
- * `permissionDecision: 'deny'`. This is not defensive style; it is the difference between
- * fail-closed and fail-open, and `gate.test.ts` pins it by throwing on purpose.
+ * A hook that throws is fail-open by default. The CLI treats a throwing handler as absent rather than
+ * as a denial, so under `bypassPermissions` — where nothing else is left to say no — a bug in this file
+ * would be an open door. Two things close it. Every path here is inside a `try/catch` that returns an
+ * explicit `permissionDecision: 'deny'`; this is not defensive style, it is the difference between
+ * fail-closed and fail-open, and `gate.test.ts` pins it by throwing on purpose. And each registration
+ * sets `onFailure: 'block'`, so a failure this file never sees — an answer the CLI rejects, a callback it
+ * could not reach — blocks the call too. The SDK ends the session at its start when the CLI does not
+ * support that, so no session runs believing it holds.
+ *
+ * A skill's own shell commands reach a second event. A skill's text can carry commands the agent runs as
+ * it loads the skill, before the model reads it. They are no tool call: `PreToolUse` does not fire for
+ * them. `PreSkillShellCommand` does, and is answered by the same decision: the same local rules, the same
+ * decider, the same deadlines and the same record. It can only keep a command from running, so an allow
+ * says nothing, and an allow that rewrites the command is refused rather than half carried out.
  *
  * The emission is unconditional and sits outside the deny path. A gate that fails closed must
  * still say that it did — otherwise the invariant holds while the trace goes silent, and a denial
@@ -61,9 +70,10 @@ import type {
 } from '../host/agent-process.js';
 import type { RefusalReason } from '../core/refusal.js';
 import { refusal } from '../core/refusal.js';
-import { DEFAULT_RUNTIME } from '../control/frames.js';
+import { DEFAULT_RUNTIME, MAX_FACT_WORD_LENGTH } from '../control/frames.js';
+import { cutText, factText } from '../control/fact-text.js';
 import { HOOK_TIMEOUT_EVENT } from '../state/model.js';
-import type { Decider, DecisionRequest, ShellDialect } from './decision.js';
+import type { Decider, DecisionRequest, ShellDialect, SkillCommand } from './decision.js';
 import { describeRaw } from './decision.js';
 import type { GateOutcome, TerminalOutcome } from './outcome.js';
 import { createCallDecision, unreadableRequest } from './call-decision.js';
@@ -201,7 +211,7 @@ export function deadlineOrderRefusal(
 export const DEFAULT_HOLD_AFTER_MS = 250;
 
 /**
- * The `PreToolUse` registration for a session's gate.
+ * The registrations of a session's gate: `PreToolUse`, and `PreSkillShellCommand` for a skill's own commands.
  *
  * Register this after `observationHooks()` — `mergeHooks(observationHooks(…), permissionHooks(…))`.
  * Handlers on one event have their synchronous prologues run in array order and are then awaited
@@ -244,7 +254,7 @@ export function permissionHooks(options: PermissionGateOptions): HookRegistratio
 
   // The decision itself is the one every runtime's gate asks through: the local gate, the decider under
   // the host's deadline, the hold report and the single emission of the outcome.
-  const decideCall = createCallDecision({
+  const asks = {
     decide: options.decide,
     onOutcome: emit,
     sessionKey: options.sessionKey,
@@ -252,8 +262,10 @@ export function permissionHooks(options: PermissionGateOptions): HookRegistratio
     ...(options.localGate === undefined ? {} : { localGate: options.localGate }),
     decisionTimeoutMs,
     holdAfterMs,
-    canRewriteInput: CLAUDE_GATE_FACTS.rewritesInput,
-  });
+  };
+  const decideCall = createCallDecision({ ...asks, canRewriteInput: CLAUDE_GATE_FACTS.rewritesInput });
+  // A skill's command runs as written or not at all: the event applies no rewritten input.
+  const decideSkillCommand = createCallDecision({ ...asks, canRewriteInput: false });
 
   const handler = async (
     input: HookInput,
@@ -303,12 +315,37 @@ export function permissionHooks(options: PermissionGateOptions): HookRegistratio
     return outputFor(outcome, options.grantOnAllow ?? false);
   };
 
-  const matcher: HookCallbackMatcher = {
-    hooks: [handler],
-    timeout: matcherTimeoutSeconds,
+  const skillHandler = async (
+    input: HookInput,
+    _toolUseId: string | undefined,
+    hookOptions: { signal: AbortSignal },
+  ): Promise<HookJSONOutput> => {
+    if (input.hook_event_name !== 'PreSkillShellCommand') return {};
+    // Reading the input never throws (`readRequest` answers null, which is refused), and the decision never
+    // rejects. Anything else that failed here is `onFailure`'s to block.
+    const request = readRequest(input, options.sessionKey, runtime);
+    const outcome = await decideSkillCommand(
+      request === null ? null : { ...request, skillCommand: skillCommandOf(input) },
+      hookOptions.signal,
+    );
+    if (outcome.kind === 'allow') return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreSkillShellCommand',
+        permissionDecision: 'deny',
+        permissionDecisionReason: reasonOf(outcome),
+      },
+    };
   };
 
-  return { PreToolUse: [matcher] };
+  // One matcher object per event, each blocking when it fails: see this file's header.
+  const deciding = (hook: HookCallbackMatcher['hooks'][number]): HookCallbackMatcher => ({
+    hooks: [hook],
+    timeout: matcherTimeoutSeconds,
+    onFailure: 'block',
+  });
+
+  return { PreToolUse: [deciding(handler)], PreSkillShellCommand: [deciding(skillHandler)] };
 }
 
 // ---------------------------------------------------------------------------
@@ -355,6 +392,17 @@ function readRequest(input: HookInput, sessionKey: string, runtime: string): Dec
   } catch {
     return null;
   }
+}
+
+/** The skill a command is from and who started its load, each within a fact's bounds. */
+function skillCommandOf(input: HookInput): SkillCommand {
+  const raw = input as { command_name?: unknown; invoked_by?: unknown };
+  const word = (value: unknown, otherwise: string): string =>
+    typeof value === 'string' && value !== '' ? value : otherwise;
+  return {
+    skill: factText(word(raw.command_name, '(unnamed skill)')),
+    invokedBy: cutText(word(raw.invoked_by, 'other'), MAX_FACT_WORD_LENGTH),
+  };
 }
 
 /** `shellDialect` for a Claude shell tool, as a spread: absent, never null, for every other tool. */
@@ -407,22 +455,22 @@ function outputFor(
     };
   }
 
-  const reason =
-    outcome.kind === 'deny'
-      ? outcome.message
-      : outcome.kind === 'refused'
-        ? `${outcome.refusal.reason}: ${outcome.refusal.detail}`
-        : // One spelling for one concept: the same name the transition carries, so a reader who
-          // looks this prefix up finds it.
-          `${HOOK_TIMEOUT_EVENT}: ${outcome.detail}`;
-
   return {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
       permissionDecision: 'deny',
-      permissionDecisionReason: reason,
+      permissionDecisionReason: reasonOf(outcome),
     },
   };
+}
+
+/** Why a call was blocked, as the model reads it: a person's own words, or the name of the rule that fired. */
+function reasonOf(outcome: Exclude<TerminalOutcome, { kind: 'allow' }>): string {
+  if (outcome.kind === 'deny') return outcome.message;
+  if (outcome.kind === 'refused') return `${outcome.refusal.reason}: ${outcome.refusal.detail}`;
+  // One spelling for one concept: the same name the transition carries, so a reader who looks this prefix
+  // up finds it.
+  return `${HOOK_TIMEOUT_EVENT}: ${outcome.detail}`;
 }
 
 export { describeRaw };

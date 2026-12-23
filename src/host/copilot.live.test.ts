@@ -103,6 +103,7 @@ function request(cwd: string, overrides: Partial<AgentProcessRequest> = {}): Age
     },
     effort: null,
     permissionMode: null,
+    autoCompactWindow: null,
     ...overrides,
   };
 }

@@ -7,11 +7,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import type { HookInput, HookJSONOutput } from '../host/agent-process.js';
-import type { Decider } from './decision.js';
+import type { Decider, DecisionRequest } from './decision.js';
 import type { GateOutcome } from './outcome.js';
 import { permissionHooks } from './gate.js';
 import { EscalationUnavailable } from './escalate.js';
 import { HOOK_TIMEOUT_EVENT } from '../state/model.js';
+import { observationHooks } from '../host/hooks.js';
+import { fixedClock, fixedTicker } from '../core/time.js';
+import { SessionStateMachine } from '../state/machine.js';
+import { SessionObserver } from '../state/observer.js';
 
 type Handler = (
   input: HookInput,
@@ -336,7 +340,9 @@ test("the matcher sets its timeout explicitly, in the SDK's unit, and matches ev
 
   assert.equal(matcher?.timeout, 45, 'per-matcher, in seconds; implicit is a choice nobody made');
   assert.equal(matcher?.matcher, undefined, 'a matcher pattern would let some tool calls miss the gate');
-  assert.deepEqual(Object.keys(registrations), ['PreToolUse']);
+  const skill = registrations.PreSkillShellCommand?.[0];
+  assert.equal(skill?.timeout, 45, "a skill's own command waits as long for its answer");
+  assert.deepEqual(Object.keys(registrations), ['PreToolUse', 'PreSkillShellCommand']);
 });
 
 test('the gate has a timeout even when the embedder does not name one', () => {
@@ -550,4 +556,134 @@ test('an onDegrade listener that throws cannot turn a decided call into an absen
   const output = await handler(preToolUse(), 'toolu_1', { signal: new AbortController().signal });
 
   assert.ok(output, 'the gate threw instead of returning an output');
+});
+
+// ---------------------------------------------------------------------------
+// A skill's own shell commands, and a gate that fails.
+// ---------------------------------------------------------------------------
+
+const skillCommand = (overrides: Record<string, unknown> = {}): HookInput =>
+  ({
+    hook_event_name: 'PreSkillShellCommand',
+    session_id: 'session-1',
+    transcript_path: '/tmp/t.jsonl',
+    cwd: '/tmp',
+    tool_name: 'Bash',
+    tool_input: { command: 'git push origin main' },
+    tool_use_id: 'skill_cmd_1',
+    command_name: 'deploy',
+    invoked_by: 'claude',
+    ...overrides,
+  }) as unknown as HookInput;
+
+function skillHarness(decide: Decider): {
+  run: (input?: HookInput) => Promise<HookJSONOutput>;
+  outcomes: GateOutcome[];
+  asked: DecisionRequest[];
+} {
+  const outcomes: GateOutcome[] = [];
+  const asked: DecisionRequest[] = [];
+  const registrations = permissionHooks({
+    sessionKey: 'handle-1',
+    decide: (request, signal) => {
+      asked.push(request);
+      return decide(request, signal);
+    },
+    onOutcome: (outcome) => outcomes.push(outcome),
+    decisionTimeoutMs: 5_000,
+    holdAfterMs: 5_000,
+    grantOnAllow: true,
+  });
+  const handler = registrations.PreSkillShellCommand?.[0]?.hooks[0] as unknown as Handler;
+  assert.ok(handler, "the gate registered nothing for a skill's own commands");
+  return {
+    outcomes,
+    asked,
+    run: (input = skillCommand()) => handler(input, undefined, { signal: new AbortController().signal }),
+  };
+}
+
+test("a skill's own shell command is asked about as the shell call it is, naming the skill and who started it", async () => {
+  const { run, asked, outcomes } = skillHarness(() =>
+    Promise.resolve({ behavior: 'deny', message: 'not now' }),
+  );
+
+  const output = await run();
+
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0]?.toolName, 'Bash');
+  assert.equal(asked[0]?.toolKind, 'shell');
+  assert.equal(asked[0]?.shellDialect, 'posix');
+  assert.deepEqual(asked[0]?.toolInput, { command: 'git push origin main' });
+  assert.deepEqual(asked[0]?.skillCommand, { skill: 'deploy', invokedBy: 'claude' });
+  assert.deepEqual(output, {
+    hookSpecificOutput: {
+      hookEventName: 'PreSkillShellCommand',
+      permissionDecision: 'deny',
+      permissionDecisionReason: 'not now',
+    },
+  });
+  assert.equal(outcomes.at(-1)?.kind, 'deny', 'the answer is recorded like any other');
+});
+
+test("control: an allowed skill command runs, because the event's only answers are refusals", async () => {
+  const { run, outcomes } = skillHarness(() => Promise.resolve({ behavior: 'allow' }));
+  assert.deepEqual(await run(), {});
+  assert.equal(outcomes.at(-1)?.kind, 'allow');
+});
+
+test('an allow that rewrites a skill command keeps it from running: the event applies no rewrite', async () => {
+  const { run, outcomes } = skillHarness(() =>
+    Promise.resolve({ behavior: 'allow', updatedInput: { command: 'git status' } }),
+  );
+  assert.match(JSON.stringify(await run()), /"permissionDecision":"deny".*permission-decision-unrecognised/);
+  assert.equal(outcomes.at(-1)?.kind, 'refused');
+});
+
+test('regression: a skill command the gate fails on is blocked, never let through', async () => {
+  const { run } = skillHarness(() => {
+    throw new Error('a bug in the gate itself');
+  });
+  assert.match(JSON.stringify(await run()), /"permissionDecision":"deny".*permission-decision-unavailable/);
+});
+
+test('a skill command whose input cannot be read is refused, and nobody is asked', async () => {
+  const unreadable = new Proxy(
+    {},
+    {
+      get(_target, property) {
+        if (property === 'hook_event_name') return 'PreSkillShellCommand';
+        if (property === 'command_name' || property === 'invoked_by') return undefined;
+        throw new Error(`reading ${String(property)} from this input throws`);
+      },
+    },
+  ) as unknown as HookInput;
+  const { run, asked } = skillHarness(() => Promise.resolve({ behavior: 'allow' }));
+  assert.match(JSON.stringify(await run(unreadable)), /"permissionDecision":"deny"/);
+  assert.equal(asked.length, 0);
+});
+
+test('regression: every hook the gate decides through blocks when it fails, and no other hook does', () => {
+  const gate = permissionHooks({
+    sessionKey: 'handle-1',
+    decide: () => Promise.resolve({}),
+    onOutcome: () => undefined,
+  });
+  assert.deepEqual(Object.keys(gate).sort(), ['PreSkillShellCommand', 'PreToolUse']);
+  for (const [event, matchers] of Object.entries(gate)) {
+    assert.deepEqual(
+      (matchers ?? []).map((matcher) => [matcher.onFailure, matcher.matcher]),
+      [['block', undefined]],
+      `${event} must block on failure and reach every tool`,
+    );
+  }
+  // An observer that failed would otherwise stop the work it only watches.
+  const machine = new SessionStateMachine({
+    where: { cwd: '/tmp', worktree: null, branch: null, unknownReason: null },
+    clock: fixedClock(0),
+    ticker: fixedTicker(0),
+  });
+  for (const matchers of Object.values(observationHooks({ observer: new SessionObserver(machine) }))) {
+    for (const matcher of matchers ?? []) assert.equal(matcher.onFailure, undefined);
+  }
 });

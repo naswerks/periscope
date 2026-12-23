@@ -285,9 +285,10 @@ const hostRepositoriesSchema = z.array(hostRepositorySchema).max(MAX_REPOSITORIE
 
 /**
  * The decision request a host sends its decider, as far as this codec checks it: the findings protocol 21
- * added, bounded like every list the codec reads, each finding's reading one of the three. Every other
- * member is the decider's to read and is left open here. Nothing decodes a request with this; it is the
- * bound a decider holds the member to, published with the wire's schemas.
+ * added, bounded like every list the codec reads, each finding's reading one of the three, and what
+ * protocol 22 added, a skill's name held to a fact's bounds. Every other member is the decider's to read
+ * and is left open here. Nothing decodes a request with this; it is the bound a decider holds these
+ * members to, published with the wire's schemas.
  */
 export const decisionRequestSchema = z.looseObject({
   localFindings: z
@@ -299,6 +300,13 @@ export const decisionRequestSchema = z.looseObject({
     )
     .max(MAX_LOCAL_FINDINGS)
     .optional(),
+  skillCommand: z
+    .looseObject({
+      skill: z.string().min(1).max(MAX_FACT_TEXT_LENGTH),
+      invokedBy: z.string().min(1).max(MAX_FACT_WORD_LENGTH),
+    })
+    .optional(),
+  outsideSandbox: z.boolean().optional(),
 });
 
 const hostConfigurationSchema = z.looseObject({
@@ -471,6 +479,7 @@ const FACT_SCHEMAS: Readonly<Record<AgentFact['kind'], z.ZodType>> = {
           taskId: factTextSchema.nullable().optional(),
           type: factWordSchema.nullable().optional(),
           status: factWordSchema.nullable().optional(),
+          reason: factWordSchema.nullable().optional(),
           ...taskReportMembers,
         }),
       )
@@ -546,6 +555,7 @@ const ITEM_SCHEMAS: Readonly<Record<AgentItem['kind'], z.ZodType>> = {
     ...itemMembers,
     text: itemTextSchema,
     final: z.boolean().nullable().optional(),
+    aborted: z.boolean().optional(),
   }),
   thinking: z.looseObject({
     ...itemMembers,
@@ -841,6 +851,9 @@ const sessionPayloadSchema = z.discriminatedUnion('kind', [
         // Protocol 15, optional for the same reason. An endpoint's name is a word; whether this host's
         // operator declared it is the host's question, answered by name.
         endpoint: z.string().min(1).max(MAX_FACT_WORD_LENGTH).nullable().optional(),
+        // Protocol 22, optional for the same reason. Whether the size is one the agent accepts, and the
+        // session's runtime one that takes it, are the host's questions, answered by name.
+        autoCompactWindow: z.number().int().positive().nullable().optional(),
       })
       .nullable(),
     // Protocol 19, and optional: a controller one release behind omits it. Each is a repository's

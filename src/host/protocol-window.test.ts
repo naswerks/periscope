@@ -1,14 +1,17 @@
 /**
- * The window's promise, checked against the peer it is made to: a controller on protocol 20 reads
+ * The window's promise, checked against the peer it is made to: a controller on protocol 21 reads
  * everything this host sends it, and this host reads everything that controller sends.
  *
- * `V20` below is that controller's decoder. For the kinds this file reads it is `V19`, the protocol-19
- * decoder this file froze from the v1.10.0 tag: protocol 20 (v1.11.0 to v1.12.2) added only optional
- * members inside the fact and item bodies, which `V19` carries as unknown keys and a protocol-20 codec
- * bounds as this build does (a test below holds `V19` to every vector protocol 20 adds). Protocol 21 adds
- * what such a controller receives inside kinds it already reads, each optional and each carried there as an
- * unknown key: the gate's facts on each runtime entry of the hello, and the decision request's findings,
- * which no window governs.
+ * `V21` below is that controller's decoder: `V20` with what protocol 21 (v1.13.0 and v1.13.1) added and
+ * bounds, the gate's facts on each runtime entry of the hello, and the findings on its decision request.
+ * Protocol 22 adds what such a controller receives inside kinds it already reads, each optional and each
+ * carried there as an unknown key: why a settled task was closed, a reply that broke off, and the decision
+ * request's skill and its call outside the sandbox, which no window governs.
+ *
+ * For the kinds this file reads `V20` is `V19`, the protocol-19 decoder this file froze from the v1.10.0
+ * tag: protocol 20 (v1.11.0 to v1.12.2) added only optional members inside the fact and item bodies, which
+ * `V19` carries as unknown keys and a protocol-20 codec bounds as this build does (a test below holds `V19`
+ * to every vector protocol 20 adds).
  *
  * `V19` below is that controller's decoder: the protocol-19 schemas of the codec the v1.10.0 tag ships
  * (`git show v1.10.0:src/control/codec.ts`), cut to the kinds this file reads, with that release's
@@ -25,11 +28,11 @@
  * session's, a Qwen Code session's and a pi session's, side by side on one link, a hello listing the
  * repositories a host serves, and the inventory's answer.
  *
- * Protocols 16, 17 and 18 are outside the window, so no link is negotiated at any of them any more.
- * `V16`, `V17` and `V18` stay for what they still prove: that the schemas `V19` is built from can
+ * Protocols 16 to 20 are outside the window, so no link is negotiated at any of them any more. `V16` to
+ * `V20` stay for what they still prove: that the schemas `V19` is built from can
  * refuse (the controls below), that `decideAtLinkVersion` holds a decision request to 16's dialect
- * words, and that every word and answer protocols 17, 18 and 19 added was readable by the controller
- * one release behind.
+ * words, and that every word and answer protocols 17 to 21 added was readable by the controller one
+ * release behind.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -705,12 +708,75 @@ const V19_KINDS = V18_KINDS;
 const V19_DECISION_REQUEST = V18_DECISION_REQUEST;
 
 /**
- * The controller one release behind, on protocol 20: for the kinds this file reads, the protocol-19 decoder
- * (this file's header says why), its kinds and its decision request.
+ * A controller on protocol 20: for the kinds this file reads, the protocol-19 decoder (this file's header
+ * says why) and its decision request.
  */
 const V20 = V19;
-const V20_KINDS = V19_KINDS;
 const V20_DECISION_REQUEST = V19_DECISION_REQUEST;
+
+// ---------------------------------------------------------------------------
+// The protocol-21 decoder, as v1.13.1 shipped it: the controller one release behind.
+// ---------------------------------------------------------------------------
+
+const V21_MAX_LOCAL_FINDINGS = 32;
+const V21_MAX_LOCAL_FINDING_RULE_LENGTH = 64;
+
+// What protocol 21 added to the kinds this file reads, transcribed from v1.13.1's codec: what a runtime's
+// gate holds, on its entry in the hello and the configure answer. Every other kind is the protocol-19
+// schema above, which v1.13.1 ships unchanged for them.
+const v21HostConfiguration = v19HostConfiguration.extend({
+  agents: z
+    .array(
+      v16HostAgentEntry.extend({
+        rewritesInput: z.boolean().optional(),
+        setterTiming: z.string().min(1).max(V16_MAX_FACT_WORD_LENGTH).optional(),
+      }),
+    )
+    .max(V16_MAX_AGENT_ENTRIES)
+    .nullable()
+    .optional(),
+});
+const v21SessionPayload = z.discriminatedUnion('kind', [
+  v19SessionPayload.options[0],
+  v19SessionPayload.options[1],
+  v19SessionPayload.options[2].extend({ configuration: v21HostConfiguration }),
+  v19SessionPayload.options[3],
+  v19SessionPayload.options[4],
+  v19SessionPayload.options[5],
+  v19SessionPayload.options[6],
+  v19SessionPayload.options[7],
+  v19SessionPayload.options[8],
+]);
+const v21ControlPayload = z.discriminatedUnion('kind', [
+  v19ControlPayload.options[0].extend({ configuration: v21HostConfiguration }),
+]);
+
+const V21 = z.discriminatedUnion('frame', [
+  z.looseObject({
+    frame: z.literal('session'),
+    sessionId: z.string().min(1),
+    seq: z.number().int().positive(),
+    at: z.string().min(1),
+    payload: v21SessionPayload,
+  }),
+  z.looseObject({ frame: z.literal('control'), at: z.string().min(1), payload: v21ControlPayload }),
+]);
+
+/** The kinds `V21` models: `V19`'s, the hello and the configure answer read with what protocol 21 added. */
+const V21_KINDS = V19_KINDS;
+
+/** The decision request a protocol-21 controller reads: `V20`'s with the findings, bounded as v1.13.1 bounds them. */
+const V21_DECISION_REQUEST = V20_DECISION_REQUEST.extend({
+  localFindings: z
+    .array(
+      z.looseObject({
+        rule: z.string().min(1).max(V21_MAX_LOCAL_FINDING_RULE_LENGTH),
+        reading: z.enum(['posix', 'powershell', 'cmd']),
+      }),
+    )
+    .max(V21_MAX_LOCAL_FINDINGS)
+    .optional(),
+});
 
 // ---------------------------------------------------------------------------
 
@@ -820,13 +886,13 @@ function reached(raw: readonly string[], handle: string, to: string): boolean {
   );
 }
 
-test('a controller on protocol 20 decodes every frame a host of this build sends it', async () => {
-  const peer = await peerOn({ welcomeVersion: 20, ack: true });
+test('a controller on protocol 21 decodes every frame a host of this build sends it', async () => {
+  const peer = await peerOn({ welcomeVersion: 21, ack: true });
   const cwd = await tempDir('protocol-window');
   const agents = fakeAgents();
   const codex = fakeCodex({ codexHome: cwd });
   // Qwen Code lists a tool its ask rules do not name and reports a mode that approves calls itself,
-  // and a variables file sits in the operator's home: three degrades a protocol-20 controller reads.
+  // and a variables file sits in the operator's home: three degrades a protocol-21 controller reads.
   const qwen = fakeQwen({
     tools: [...QWEN_NAMES.tools, 'example_unruled_tool'],
     mode: 'yolo',
@@ -893,7 +959,7 @@ test('a controller on protocol 20 decodes every frame a host of this build sends
 
   try {
     host.start();
-    await waitFor(() => host.link.negotiatedVersion === 20, 'the welcome at 20', TIMEOUT_MS);
+    await waitFor(() => host.link.negotiatedVersion === 21, 'the welcome at 21', TIMEOUT_MS);
 
     // A Claude session, driven through the members protocol 12 added on the way out (a forwarded
     // message with its instant, a transition caused by a model switch and one by a refusal with no
@@ -1051,9 +1117,9 @@ test('a controller on protocol 20 decodes every frame a host of this build sends
     );
 
     const sent = sentFrames(peer.raw);
-    const read = sent.filter((one) => V20_KINDS.includes(one.kind));
+    const read = sent.filter((one) => V21_KINDS.includes(one.kind));
     const refused = read.flatMap((one) => {
-      const decoded = V20.safeParse(JSON.parse(one.raw));
+      const decoded = V21.safeParse(JSON.parse(one.raw));
       return decoded.success
         ? []
         : [`${one.kind}: ${decoded.error.issues.map((issue) => issue.message).join('; ')}`];
@@ -1061,7 +1127,7 @@ test('a controller on protocol 20 decodes every frame a host of this build sends
     assert.deepEqual(
       refused,
       [],
-      `a protocol-20 controller refuses what this host sent:\n  ${refused.join('\n  ')}`,
+      `a protocol-21 controller refuses what this host sent:\n  ${refused.join('\n  ')}`,
     );
 
     // What was read carries the members protocols 12 and 15 added, so the green above is about them too.
@@ -1160,7 +1226,7 @@ test('a controller on protocol 20 decodes every frame a host of this build sends
       'a Codex turn record was sent',
     );
 
-    // What protocol 17 added for Qwen Code, among what the protocol-20 decoder read: its messages,
+    // What protocol 17 added for Qwen Code, among what the protocol-21 decoder read: its messages,
     // its fragments, transitions its events caused, its three degrades, and the one known when it
     // opened riding the first ready's tier.
     const qwenRead = read.filter((one) => one.sessionId === 'session-3');
@@ -1193,7 +1259,7 @@ test('a controller on protocol 20 decodes every frame a host of this build sends
       'the first ready states the tier, the degrade known at open with it',
     );
 
-    // What protocol 17 added for pi, among what the protocol-20 decoder read: its messages, its
+    // What protocol 17 added for pi, among what the protocol-21 decoder read: its messages, its
     // fragments, transitions its events and the host's commands caused, and the degrade known when it
     // opened, named and riding the first ready's tier.
     const piRead = read.filter((one) => one.sessionId === 'session-4');
@@ -1225,13 +1291,13 @@ test('a controller on protocol 20 decodes every frame a host of this build sends
       'the first ready states the tier, the degrade known at open with it',
     );
 
-    // The decision requests a protocol-20 endpoint reads: one for the Claude call, one for Qwen Code's
+    // The decision requests a protocol-21 endpoint reads: one for the Claude call, one for Qwen Code's
     // and one for pi's. Qwen Code's shell on Windows is `cmd`, a word 19 declares, so its request names
     // it; pi's `bash` is `posix` on every host.
     assert.equal(decided.length, 3, 'a tool call was not asked about');
     for (const request of decided) {
-      const asV20 = V20_DECISION_REQUEST.safeParse(JSON.parse(JSON.stringify(request)));
-      assert.ok(asV20.success, asV20.success ? '' : asV20.error.message);
+      const asV21 = V21_DECISION_REQUEST.safeParse(JSON.parse(JSON.stringify(request)));
+      assert.ok(asV21.success, asV21.success ? '' : asV21.error.message);
     }
     const body = JSON.parse(JSON.stringify(decided[0])) as Record<string, unknown>;
     assert.equal(body['toolKind'], 'shell');
@@ -1252,8 +1318,8 @@ test('a controller on protocol 20 decodes every frame a host of this build sends
   }
 });
 
-test('a controller on protocol 20 is read in turn: its configure, effort included, applies what it asks', async () => {
-  const peer = await peerOn({ welcomeVersion: 20, ack: true });
+test('a controller on protocol 21 is read in turn: its configure, effort included, applies what it asks', async () => {
+  const peer = await peerOn({ welcomeVersion: 21, ack: true });
   const cwd = await tempDir('protocol-window');
   const agents = fakeAgents();
   const host = new PeriscopeHost({
@@ -1267,14 +1333,14 @@ test('a controller on protocol 20 is read in turn: its configure, effort include
 
   try {
     host.start();
-    await waitFor(() => host.link.negotiatedVersion === 20, 'the welcome at 20', TIMEOUT_MS);
-    // The first hello, sent with no catalog read, carries the endpoints, and the protocol-20 decoder
+    await waitFor(() => host.link.negotiatedVersion === 21, 'the welcome at 21', TIMEOUT_MS);
+    // The first hello, sent with no catalog read, carries the endpoints, and the protocol-21 decoder
     // reads it.
     const firstHello = sentFrames(peer.raw).find((one) => one.kind === 'link_hello');
     assert.ok(firstHello !== undefined, 'the hello was captured');
     assert.ok(
-      V20.safeParse(JSON.parse(firstHello.raw)).success,
-      'a protocol-20 controller refuses the hello',
+      V21.safeParse(JSON.parse(firstHello.raw)).success,
+      'a protocol-21 controller refuses the hello',
     );
     assert.deepEqual((firstHello.payload['configuration'] as Record<string, unknown>)['endpoints'], [
       ENDPOINT_ENTRY,
@@ -1284,25 +1350,25 @@ test('a controller on protocol 20 is read in turn: its configure, effort include
     const agent = agents.started[0]!;
     agent.emit(initMessage('agent-1'));
 
-    // The shape a protocol-20 controller sends: the effort member protocol 12 added, applied after
+    // The shape a protocol-21 controller sends: the effort member protocol 12 added, applied after
     // the model.
-    const fromV20 = {
+    const fromV21 = {
       kind: 'session_configure',
       model: 'model-b',
       permissionMode: null,
       thinking: null,
       effort: 'max',
     };
-    peer.send('session-1', 2, fromV20 as SessionConfigure);
+    peer.send('session-1', 2, fromV21 as SessionConfigure);
     await waitFor(() => agent.configured.length === 2, 'the configure to apply', TIMEOUT_MS);
     assert.deepEqual(agent.configured, [
       { setter: 'setModel', value: 'model-b' },
       { setter: 'setEffort', value: 'max' },
     ]);
 
-    // The `session_new` a protocol-20 controller sends: a request with every member that release
+    // The `session_new` a protocol-21 controller sends: a request with every member that release
     // declares, its runtime and endpoint unset, which opens on this host's default runtime.
-    const openedFromV20 = {
+    const openedFromV21 = {
       kind: 'session_new',
       cwd,
       workspaceKey: null,
@@ -1328,8 +1394,8 @@ test('a controller on protocol 20 is read in turn: its configure, effort include
       },
       additionalRepositories: null,
     };
-    peer.send('session-2', 1, openedFromV20 as SessionNew);
-    await waitFor(() => agents.started.length === 2, 'the protocol-20 open to start a session', TIMEOUT_MS);
+    peer.send('session-2', 1, openedFromV21 as SessionNew);
+    await waitFor(() => agents.started.length === 2, 'the protocol-21 open to start a session', TIMEOUT_MS);
     assert.equal(agents.started[1]?.request.effort, 'high');
     // It names no endpoint, so it takes the runtime's own route on a host that declares one.
     assert.equal('ANTHROPIC_BASE_URL' in (agents.started[1]?.request.env ?? {}), false);
@@ -1388,8 +1454,8 @@ test('a hello from a host one release behind, runtimes and endpoints and all, de
   assert.deepEqual(payload.configuration['agentSkills'], skills, 'the pack list is read as sent');
 });
 
-test('a controller on protocol 20 reads the answer to every transcript ask: transcripts-not-served, on the kinds it already reads', async () => {
-  const peer = await peerOn({ welcomeVersion: 20, ack: true });
+test('a controller on protocol 21 reads the answer to every transcript ask: transcripts-not-served, on the kinds it already reads', async () => {
+  const peer = await peerOn({ welcomeVersion: 21, ack: true });
   const cwd = await tempDir('protocol-window');
   const host = new PeriscopeHost({
     controllerUrl: peer.url,
@@ -1401,8 +1467,8 @@ test('a controller on protocol 20 reads the answer to every transcript ask: tran
 
   try {
     host.start();
-    await waitFor(() => host.link.negotiatedVersion === 20, 'the welcome at 20', TIMEOUT_MS);
-    // The three asks a protocol-20 controller may still send for the agent's transcripts, on one
+    await waitFor(() => host.link.negotiatedVersion === 21, 'the welcome at 21', TIMEOUT_MS);
+    // The three asks a protocol-21 controller may still send for the agent's transcripts, on one
     // channel, then an ask the channel must still answer after them.
     peer.send('discovery-1', 1, transcriptList('ask-list'));
     peer.send('discovery-1', 2, transcriptTail('ask-tail', 'C--work-repo', 'session-1', 0));
@@ -1422,12 +1488,12 @@ test('a controller on protocol 20 reads the answer to every transcript ask: tran
 
     const answers = sentFrames(peer.raw).filter((sent) => sent.sessionId === 'discovery-1');
     const refused = answers
-      .filter((one) => V20_KINDS.includes(one.kind))
+      .filter((one) => V21_KINDS.includes(one.kind))
       .flatMap((one) => {
-        const decoded = V20.safeParse(JSON.parse(one.raw));
+        const decoded = V21.safeParse(JSON.parse(one.raw));
         return decoded.success ? [] : [`${one.kind}: ${JSON.stringify(decoded.error.issues)}`];
       });
-    assert.deepEqual(refused, [], 'a protocol-20 controller refuses an answer');
+    assert.deepEqual(refused, [], 'a protocol-21 controller refuses an answer');
     assert.deepEqual(
       answers.map((one) => {
         const refusal = one.payload['refusal'] as { reason?: string } | undefined;
@@ -1448,8 +1514,8 @@ test('a controller on protocol 20 reads the answer to every transcript ask: tran
   }
 });
 
-test('a controller on protocol 20 reads a repository_read answer and the next page it names', async () => {
-  const peer = await peerOn({ welcomeVersion: 20, ack: true });
+test('a controller on protocol 21 reads a repository_read answer and the next page it names', async () => {
+  const peer = await peerOn({ welcomeVersion: 21, ack: true });
   const root = await tempDir('protocol-window');
   writeFileSync(join(root, 'brief.md'), `# A brief\n${'x'.repeat(100)}\n`);
   const host = new PeriscopeHost({
@@ -1467,8 +1533,8 @@ test('a controller on protocol 20 reads a repository_read answer and the next pa
 
   try {
     host.start();
-    await waitFor(() => host.link.negotiatedVersion === 20, 'the welcome at 20', TIMEOUT_MS);
-    // The ask a protocol-20 controller sends with no offset: the head, and the page after it named.
+    await waitFor(() => host.link.negotiatedVersion === 21, 'the welcome at 21', TIMEOUT_MS);
+    // The ask a protocol-21 controller sends with no offset: the head, and the page after it named.
     peer.send('discovery-1', 1, {
       kind: 'repository_read',
       requestId: 'read-head',
@@ -1490,7 +1556,7 @@ test('a controller on protocol 20 reads a repository_read answer and the next pa
 
     const answers = sentFrames(peer.raw).filter((sent) => sent.kind === 'repository_read_result');
     for (const one of answers) {
-      const decoded = V20.safeParse(JSON.parse(one.raw));
+      const decoded = V21.safeParse(JSON.parse(one.raw));
       assert.ok(decoded.success, decoded.success ? '' : JSON.stringify(decoded.error.issues));
     }
     // The two reads settle in either order; each answer is matched on its request id.
@@ -1915,8 +1981,8 @@ test('a controller on protocol 18 decodes every vector protocol 19 adds that a h
   }
 });
 
-test('a controller on protocol 20 reads the hello of a host serving several repositories', async () => {
-  const peer = await peerOn({ welcomeVersion: 20, ack: true });
+test('a controller on protocol 21 reads the hello of a host serving several repositories', async () => {
+  const peer = await peerOn({ welcomeVersion: 21, ack: true });
   const cwd = await tempDir('protocol-window');
   const served = (root: string, defaultBranch: string) => ({
     repositoryRoot: root,
@@ -1936,10 +2002,10 @@ test('a controller on protocol 20 reads the hello of a host serving several repo
 
   try {
     host.start();
-    await waitFor(() => host.link.negotiatedVersion === 20, 'the welcome at 20', TIMEOUT_MS);
+    await waitFor(() => host.link.negotiatedVersion === 21, 'the welcome at 21', TIMEOUT_MS);
     const hello = sentFrames(peer.raw).find((one) => one.kind === 'link_hello');
     assert.ok(hello !== undefined, 'the hello was captured');
-    const read = V20.safeParse(JSON.parse(hello.raw));
+    const read = V21.safeParse(JSON.parse(hello.raw));
     assert.ok(read.success, read.success ? '' : JSON.stringify(read.error.issues));
     assert.deepEqual((hello.payload['configuration'] as Record<string, unknown>)['repositories'], [
       { name: 'home', root: '/srv/home', defaultBranch: 'main' },
@@ -2052,10 +2118,71 @@ test('a controller on protocol 20 decodes every vector protocol 21 adds that a h
   }
 });
 
-test("a controller on protocol 20 is sent a subagent's item naming its parent, as one on 21 is", async () => {
-  // A link below 20 cannot be negotiated any more; the composition that sends such a link no subagent item
+test('a controller on protocol 21 decodes every vector protocol 22 adds that a host sends, and reads a decision request with the new members as one without', () => {
+  const corpus = fileURLToPath(new URL('../../contracts/wire-vectors/', import.meta.url));
+  const added = readdirSync(corpus).filter((file) =>
+    /^session_update\.(agent-facts-tasks-settled-reason|agent-item-agent-text-aborted)\.json$/.test(file),
+  );
+  assert.equal(added.length, 2, `the vectors this reads: ${added.join(', ')}`);
+  for (const file of added) {
+    const wire = (JSON.parse(readFileSync(`${corpus}${file}`, 'utf8')) as { wire: string }).wire;
+    const read = V21.safeParse(JSON.parse(wire));
+    assert.ok(read.success, `${file}: ${read.success ? '' : JSON.stringify(read.error.issues)}`);
+  }
+  const requests = fileURLToPath(new URL('../../contracts/decision-requests/', import.meta.url));
+  for (const name of ['skill-command', 'outside-sandbox', 'with-findings']) {
+    const request = (JSON.parse(readFileSync(`${requests}${name}.json`, 'utf8')) as { request: unknown })
+      .request;
+    const read = V21_DECISION_REQUEST.safeParse(request);
+    assert.ok(read.success, `${name}: ${read.success ? '' : JSON.stringify(read.error.issues)}`);
+  }
+});
+
+// What `V21` adds is evidence the same way: it must refuse what that release refuses.
+test('control: the protocol-21 decoder refuses what a version-21 controller refuses', () => {
+  const hello = (entry: Record<string, unknown>): unknown => ({
+    frame: 'control',
+    at: '2000-01-01T00:00:00.000Z',
+    payload: {
+      kind: 'link_hello',
+      protocolVersion: 21,
+      hostId: 'host-1',
+      capabilities: [],
+      cursors: [],
+      configuration: { ...unsetHostConfiguration(), agents: [{ ...CLAUDE_ENTRY, ...entry }] },
+      pendingRestart: [],
+      protocolRange: { min: 20, max: 21 },
+    },
+  });
+  assert.equal(V21.safeParse(hello({ rewritesInput: true, setterTiming: 'now' })).success, true);
+  for (const bad of [{ rewritesInput: 'yes' }, { setterTiming: '' }]) {
+    assert.equal(V21.safeParse(hello(bad)).success, false, JSON.stringify(bad));
+    assert.equal(
+      V20.safeParse(hello(bad)).success,
+      true,
+      "the protocol-20 decoder carries it unread, so the refusal above is protocol 21's own",
+    );
+  }
+  const asked = JSON.parse(
+    readFileSync(
+      fileURLToPath(new URL('../../contracts/decision-requests/with-findings.json', import.meta.url)),
+      'utf8',
+    ),
+  ) as { request: Record<string, unknown> };
+  assert.equal(
+    V21_DECISION_REQUEST.safeParse({
+      ...asked.request,
+      localFindings: [{ rule: '', reading: 'posix' }],
+    }).success,
+    false,
+    'a finding with no rule',
+  );
+});
+
+test("a controller on protocol 21 is sent a subagent's item naming its parent, as one on 22 is", async () => {
+  // A link below 21 cannot be negotiated any more; the composition that sends such a link no subagent item
   // is held where it is made (codex-delivery.test.ts, qwen-host.test.ts).
-  for (const version of [20, 21]) {
+  for (const version of [21, 22]) {
     const items = await subagentItemsAt(version);
     assert.deepEqual(
       items.map((item) => [item['itemId'], item['parentId'] ?? null]),

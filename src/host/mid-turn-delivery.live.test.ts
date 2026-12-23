@@ -90,6 +90,7 @@ function request(cwd: string): AgentProcessRequest {
     systemPrompt: null,
     effort: null,
     permissionMode: 'bypassPermissions',
+    autoCompactWindow: null,
   };
 }
 

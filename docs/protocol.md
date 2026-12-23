@@ -88,19 +88,30 @@ and either can move first.
 
 A hello with no range does not decode: `protocolRange` is a declared member there. A new value in
 the open `capabilities` list needs no version bump; a new hello member does. The window today is
-`[20, 21]`. Version 21 adds, every member optional:
+`[21, 22]`. Version 22 adds, every member optional:
 
-- From v21, `rewritesInput` and `setterTiming` on each runtime entry of `configuration.agents`: what
-  the runtime's gate holds (the runtime entry, below);
-- From v21, `localFindings` on the decision request: every boundary rule the host's own gate found in a
-  shell call it asks about, each with the reading it fired under
-  ([Permission decisions are not on the wire](#permission-decisions-are-not-on-the-wire)).
+- From v22, `autoCompactWindow` on `session_new.request`: how large a Claude session's conversation may
+  grow before the agent compacts it ([Commands to a session](#commands-to-a-session));
+- From v22, `skillCommand` on the decision request: the skill whose own shell command is asked about
+  ([Permission decisions are not on the wire](#permission-decisions-are-not-on-the-wire));
+- From v22, `outsideSandbox` on the decision request: a call its runtime asks to run again without a
+  sandbox (the same section);
+- From v22, `reason` on a settled entry of a `tasks` fact: why a resumed process closed the task
+  ([The fact layer](#the-fact-layer));
+- From v22, `aborted` on an `agent_text` item: a reply that broke off
+  ([The conversation item stream](#the-conversation-item-stream)).
 
-It adds no payload kind. A version-20 controller reads what this build sends: each new member rides a
-kind it already reads and is carried as an unknown key, and every frame it sends decodes here unchanged.
-The decision request is not negotiated, so a decider at any version is sent `localFindings` and reads
-it as an unknown member when it does not know it. `MEMBER_FIRST_PROTOCOL` on the protocol subpath lists
-each member newer than the window's floor with the protocol it arrived in.
+It adds no payload kind. A transition's cause may name one more of the SDK's hooks, `Interrupt`, whose
+detail says who stopped the turn. A version-21 controller reads what this build sends: each new member
+rides a kind it already reads and is carried as an unknown key, and every frame it sends decodes here
+unchanged. The decision request is not negotiated, so a decider at any version is sent its members and
+reads one it does not know as unknown. `MEMBER_FIRST_PROTOCOL` on the protocol subpath lists each member
+newer than the window's floor with the protocol it arrived in.
+
+Version 21 added, every member optional: `rewritesInput` and `setterTiming` on each runtime entry of
+`configuration.agents`, what the runtime's gate holds (the runtime entry, below); and `localFindings` on
+the decision request, every boundary rule the host's own gate found in a shell call it asks about, each
+with the reading it fired under.
 
 Version 20 added, every member optional:
 
@@ -193,7 +204,7 @@ From v15, `configuration.agents` lists the runtimes the host can spawn sessions 
 - `available` and `unavailableReason`: a configured runtime that cannot run now (its binary absent
   or off its pinned version, its sign-in missing) is listed `available: false` with the reason, and a
   `session_new` naming it is refused `runtime-unavailable`. Claude is always available.
-- `rewritesInput` and `setterTiming`, from v21, each optional: whether the runtime's gate runs an
+- `rewritesInput` and `setterTiming`, each optional: whether the runtime's gate runs an
   allow's rewritten input (`true`) or refuses that allow because the runtime runs a call only as asked
   (`false`); and when a model, permission mode, effort or thinking change applies, one of `SETTER_TIMINGS`:
   `now`, from the runtime's next model call, a turn already running included, or `next-turn`, from the
@@ -480,7 +491,7 @@ From v20 a `tasks` entry, running or settled, may also carry what the runtime re
 call that started it (`toolUseId`), its latest `summary`, its `usage` (`tokens`, `toolUses`,
 `durationMs`) and the `outputFile` its output is written to (a path only). Each is stated only where the
 runtime reported it, so an absent one reads as null, a `usage` member included (a usage can state its
-tokens alone), and each text is held to `MAX_FACT_TEXT_LENGTH`, as the codec holds it. Claude's come from `task_started`, `task_progress` (the summary a running subagent
+tokens alone; a Claude shell command states how long it ran and no more), and each text is held to `MAX_FACT_TEXT_LENGTH`, as the codec holds it. From v22 a settled entry may carry `reason`, in the runtime's own word, where a resumed process closed a task another process had started: Claude's are `worker_restart` and `unfinished_at_resume`, and such a task may have stopped earlier than it was closed. Claude's come from `task_started`, `task_progress` (the summary a running subagent
 writes about every 30 seconds) and `task_notification`. Codex's name the call that started the sub-agent
 (`toolUseId`, where a call named its thread) and, on a settled entry, the message Codex reported for its
 end as its `summary` (a completed agent's final answer, an errored one's error). Qwen Code's name the call that started the task where the CLI says which, and a settled agent task its `usage` when the CLI reports all three counts. Copilot's name the call that spawned the sub-agent, which is also the task's id, a settled one its `usage` in the counts the runtime reports and, failed, the runtime's error as its `summary`. opencode's name the call that started the subagent's session and, failed, the run's error as its `summary`; opencode reports no counts for a subagent's run, so its entry states no `usage`. Qwen Code, Copilot and opencode report no output file. A Codex entry states no `usage`:
@@ -723,6 +734,9 @@ carry `parentId` (below):
 - `tool_result.status` is `blocked` when this host's gate refused the call, and `declined` when the
   runtime's own approval or permission check answered no. `changes` lists the files a call changed,
   each `{ path, change, movePath, diff }` with `change` one of `add`, `delete`, `update`.
+- From v22, `aborted` is true on an `agent_text` whose reply broke off before it was finished, by an
+  interrupt or a lost stream, so its text may end inside a word; absent on every other. Claude states it.
+  `truncated` is this host's own cut, to the budget below.
 - **Reported, never synthesized.** A runtime fills only the kinds its events carry, and a member it
   did not report is null: Claude states no exit code, duration or `final`; Codex states `final` only
   where it gives a message stage. Nothing is computed.
@@ -756,7 +770,7 @@ carry `parentId` (below):
 
 Claude's items come from `UserPromptSubmit` (the turn's start and its prompt), each assistant
 `text`, `thinking`, `redacted_thinking` and `tool_use` block, each `tool_result` block, each `result`
-(the turn's end), `system/compact_boundary` and `system/api_retry` (`CLAUDE_ITEM_COVERAGE`,
+(the turn's end), `system/compact_boundary`, `system/api_retry` and `system/session_writes_lost` (`CLAUDE_ITEM_COVERAGE`,
 `src/host/claude-items.ts`, keyed by the SDK's own message and block kinds). Codex's come from its
 turn and item notifications, its plan updates and its notices (`CODEX_ITEM_FILLS`,
 `src/host/codex-items.ts`, and each `CODEX_COVERAGE` row's note). pi's come from its runs, the turn
@@ -884,7 +898,15 @@ certificates trusted, the model endpoint, provider and credentials, every proxy)
 `session_new.request` carries `resume`, `fork`, `settingSources`, `plugins`, `mcpServers`,
 `strictMcpConfig`, `includePartialMessages`, `thinking`, `forwardSubagentText`, `env`, `model`,
 `systemPrompt`, `effort` and `permissionMode` (the SDK's own vocabularies), and from v15 `runtime`
-and `endpoint`, which are optional. From v16 `systemPrompt` may also be the preset every runtime
+and `endpoint`, which are optional. From v22, `autoCompactWindow`, optional too, is how large the
+conversation may grow before the agent compacts it, a whole number of tokens from 100,000 to 1,000,000
+(`AUTO_COMPACT_WINDOW_RANGE`). Stated, it outranks every settings file the session loads, and the
+variable the agent reads ahead of them (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), so a session runs at the same
+size on any machine; absent or null leaves the agent's own default, which a settings
+file may set and a release of the agent may move. Stated, it is also the soonest the agent compacts by
+itself: the host turns off compacting a long conversation that sits idle or resumes after its prompt cache
+expired. It never enlarges a model's window. It is Claude's alone: another runtime, and a session on a named endpoint, whose declaration states its own model's
+window, refuse it `request-key-unsupported`. From v16 `systemPrompt` may also be the preset every runtime
 reads, `{ type: 'preset', preset: 'runtime-default', append? }`: the runtime keeps its own base
 instructions and adds `append` in its own lane (Claude's `claude_code` preset with the append;
 Codex's developer instructions). The narrowing site from
@@ -1262,19 +1284,21 @@ body that is not JSON is an outage, and an outage refuses the tool.
 The request is `POST <PERISCOPE_DECISION_URL>` with `content-type: application/json`, the host's
 bearer as `Authorization` when it has one, and a JSON body that is a `DecisionRequest`:
 
-| member          | meaning                                                                                                                                                                                                          |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `toolName`      | the tool the agent is calling, as the SDK names it (`Bash`, `Write`, `mcp__{server}__{tool}`)                                                                                                                    |
-| `toolUseId`     | the call's id, unique within the session; the hold the state machine opens is keyed by it                                                                                                                        |
-| `toolInput`     | the call's input, verbatim, whatever the tool takes                                                                                                                                                              |
-| `sessionKey`    | **the controller's handle**, the same string every wire frame for this session is keyed by. Correlate on this and nothing else                                                                                   |
-| `sessionId`     | the agent's own id as the hook input carries it; a fact, not a key. The empty string when the input carries none, so a controller indexing on it fails exactly when a session is in trouble                      |
-| `cwd`           | the directory the call runs in                                                                                                                                                                                   |
-| `agentId`       | the subagent this call came from, or null on the main thread                                                                                                                                                     |
-| `agentType`     | the agent type when one is set, or null; present on the main thread too, so branch on `agentId`                                                                                                                  |
-| `toolKind`      | from v15: what kind of call this is, one of `TOOL_KINDS` (`shell`, `file_read`, `file_write`, `file_edit`, `mcp`, `web`, `other`), read from `toolName` by the runtime's map                                     |
-| `runtime`       | from v15: the runtime the session runs on (`claude`)                                                                                                                                                             |
-| `localFindings` | from v21: every boundary rule the host's own gate found in this shell call, each `{ rule, reading }`, the rule the gate answered by first; present only on a call the gate found a boundary in, absent otherwise |
+| member           | meaning                                                                                                                                                                                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `toolName`       | the tool the agent is calling, as the SDK names it (`Bash`, `Write`, `mcp__{server}__{tool}`)                                                                                                                                                                                                          |
+| `toolUseId`      | the call's id, unique within the session; the hold the state machine opens is keyed by it                                                                                                                                                                                                              |
+| `toolInput`      | the call's input, verbatim, whatever the tool takes                                                                                                                                                                                                                                                    |
+| `sessionKey`     | **the controller's handle**, the same string every wire frame for this session is keyed by. Correlate on this and nothing else                                                                                                                                                                         |
+| `sessionId`      | the agent's own id as the hook input carries it; a fact, not a key. The empty string when the input carries none, so a controller indexing on it fails exactly when a session is in trouble                                                                                                            |
+| `cwd`            | the directory the call runs in                                                                                                                                                                                                                                                                         |
+| `agentId`        | the subagent this call came from, or null on the main thread                                                                                                                                                                                                                                           |
+| `agentType`      | the agent type when one is set, or null; present on the main thread too, so branch on `agentId`                                                                                                                                                                                                        |
+| `toolKind`       | from v15: what kind of call this is, one of `TOOL_KINDS` (`shell`, `file_read`, `file_write`, `file_edit`, `mcp`, `web`, `other`), read from `toolName` by the runtime's map                                                                                                                           |
+| `runtime`        | from v15: the runtime the session runs on (`claude`)                                                                                                                                                                                                                                                   |
+| `localFindings`  | every boundary rule the host's own gate found in this shell call, each `{ rule, reading }`, the rule the gate answered by first; present only on a call the gate found a boundary in, absent otherwise                                                                                                 |
+| `skillCommand`   | From v22: `{ skill, invokedBy }` when the command is a skill's own, run as the skill loads and before the model reads it; `invokedBy` is `user`, `claude` or `other`. `toolUseId` then names no call in the transcript, and an allow that rewrites the command keeps it from running. Absent otherwise |
+| `outsideSandbox` | From v22: true when the runtime's sandbox stopped the call and it asks to run it again without one. Asked about afresh, whatever was answered for the first attempt. Absent otherwise                                                                                                                  |
 
 `toolName` stays the tool's own name; `toolKind` lets a decider hold one policy per kind across
 runtimes. Claude's map: `Bash` and `PowerShell` are `shell`; `Read`, `Grep`, `Glob` and

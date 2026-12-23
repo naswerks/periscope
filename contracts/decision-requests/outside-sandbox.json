@@ -1,0 +1,23 @@
+{
+  "name": "outside-sandbox",
+  "protocolVersion": 22,
+  "request": {
+    "toolName": "Bash",
+    "toolKind": "shell",
+    "shellDialect": "posix",
+    "runtime": "codex",
+    "toolUseId": "approval-2",
+    "toolInput": {
+      "command": "git status"
+    },
+    "sessionId": "agent-session-1",
+    "sessionKey": "session-1",
+    "cwd": "/work/repo",
+    "agentId": null,
+    "agentType": null,
+    "outsideSandbox": true
+  },
+  "expect": {
+    "valid": true
+  }
+}

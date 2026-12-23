@@ -933,3 +933,39 @@ test('a tasks fact always fits a frame: two hundred settled tasks with full-leng
   );
   assert.ok(decoded.ok, decoded.ok ? '' : `${decoded.refusal.reason}: ${decoded.refusal.detail}`);
 });
+
+test('a shell command that ended states how long it ran as its usage, and no count it did not report', () => {
+  const lift = new ClaudeFactLift();
+  factsOf(lift, level([{ task_id: 'bash-1', task_type: 'local_bash', description: 'suite' }]));
+  const done = message({
+    type: 'system',
+    subtype: 'task_notification',
+    uuid: 'done-bash-1',
+    task_id: 'bash-1',
+    status: 'completed',
+    duration_ms: 252_000,
+  });
+  const settled = only(factsOf(lift, done), 'tasks').at(-1)?.settled?.[0];
+  assert.deepEqual(settled?.usage, { durationMs: 252_000 });
+  assert.equal(
+    settled !== undefined && 'reason' in settled,
+    false,
+    'it ended in the process that started it',
+  );
+});
+
+test('a task a resumed process closed says why, and its type, which no start this process saw gave it', () => {
+  const lift = new ClaudeFactLift();
+  const closed = message({
+    type: 'system',
+    subtype: 'task_notification',
+    uuid: 'closed-1',
+    task_id: 'agent-9',
+    status: 'stopped',
+    reason: 'unfinished_at_resume',
+    task_type: 'local_agent',
+  });
+  assert.deepEqual(only(factsOf(lift, closed), 'tasks').at(-1)?.settled, [
+    { taskId: 'agent-9', type: 'local_agent', status: 'stopped', reason: 'unfinished_at_resume' },
+  ]);
+});

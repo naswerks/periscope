@@ -31,6 +31,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { Options, Query } from '@anthropic-ai/claude-agent-sdk';
 
 import { hostAgentProblem } from '../control/codec.js';
+import { AUTO_COMPACT_WINDOW_RANGE } from '../control/frames.js';
 import { AsyncQueue } from '../core/async-queue.js';
 import { systemClock, systemTicker } from '../core/time.js';
 import { composeSpawnEnv } from '../sessions/spawn-env.js';
@@ -167,6 +168,7 @@ function request(
     systemPrompt: null,
     effort: null,
     permissionMode: null,
+    autoCompactWindow: null,
     ...overrides,
   };
 }
@@ -191,7 +193,9 @@ function rawAgent(options: Options): { readonly agent: AgentProcess; readonly ru
       }),
     interrupt: () => running.interrupt().then(() => undefined),
     setModel: (model) => running.setModel(model ?? undefined),
-    setPermissionMode: (mode: PermissionMode) => running.setPermissionMode(mode),
+    setPermissionMode: async (mode: PermissionMode) => {
+      await running.setPermissionMode(mode);
+    },
     setThinking: (thinking: ThinkingConfig) =>
       running.setMaxThinkingTokens(thinking.type === 'disabled' ? 0 : null, 'summarized'),
     setEffort: (level: EffortLevel) => running.applyFlagSettings({ effortLevel: level }),
@@ -741,6 +745,68 @@ test(
       } finally {
         await driven.close();
       }
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// The size a conversation may reach
+// ---------------------------------------------------------------------------
+
+test(
+  'live: a stated context window is the one the session compacts by, whatever the default is',
+  { skip, timeout: 300_000 },
+  async () => {
+    // Read before any prompt, so no model is called. `opus` and `sonnet` hold a million tokens.
+    for (const model of ['opus', 'sonnet']) {
+      const sources: string[] = [];
+      for (const autoCompactWindow of [null, AUTO_COMPACT_WINDOW_RANGE.max]) {
+        const stderr: string[] = [];
+        const cwd = workspace('window');
+        // A project's own settings name a smaller size both ways a file can, and the session loads them.
+        mkdirSync(join(cwd, '.claude'));
+        writeFileSync(
+          join(cwd, '.claude', 'settings.json'),
+          JSON.stringify({ autoCompactWindow: 300_000, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '300000' } }),
+        );
+        const options = composeOptions(
+          request(cwd, stderr, { model, autoCompactWindow, settingSources: ['project'] }),
+        );
+        const { agent, running } = rawAgent(options);
+        const driven = drive(agent, stderr);
+        try {
+          // The two members the SDK's types leave out: where the size came from, and a default still to come.
+          const usage = (await running.getContextUsage({ detail: 'summary' })) as {
+            maxTokens: number;
+            autoCompactThreshold?: number;
+            autocompactSource?: string;
+            autoWindowAhead?: number;
+          };
+          console.log(
+            `[live/window:${model}] stated ${autoCompactWindow}:`,
+            JSON.stringify({
+              window: usage.maxTokens,
+              compactsAt: usage.autoCompactThreshold,
+              source: usage.autocompactSource,
+              pendingDefault: usage.autoWindowAhead,
+            }),
+          );
+          sources.push(String(usage.autocompactSource));
+          if (autoCompactWindow === null) {
+            assert.equal(
+              usage.maxTokens,
+              300_000,
+              `${model}: the project's size is not in force, so nothing is outranked`,
+            );
+            continue;
+          }
+          assert.equal(usage.maxTokens, autoCompactWindow, `${model}: the window is not the stated one`);
+          assert.equal(usage.autoWindowAhead, undefined, `${model}: a smaller default is still to come`);
+        } finally {
+          await driven.close();
+        }
+      }
+      assert.deepEqual(sources, ['env', 'env'], `${model}: the size is not read from the variable`);
     }
   },
 );

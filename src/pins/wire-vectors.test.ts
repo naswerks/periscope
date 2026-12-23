@@ -37,6 +37,7 @@ import {
   MAX_AGENT_ITEM_BYTES,
   MAX_ENDPOINTS,
   MAX_FACT_TEXT_LENGTH,
+  MAX_FACT_WORD_LENGTH,
   MAX_FRAME_BYTES,
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_MIN,
@@ -837,6 +838,28 @@ const AUTHORED = {
         ),
       ),
     },
+    // Protocol 22: a task a resumed process closed, with the runtime's word for why. Its twin above names none.
+    {
+      name: 'session_update.agent-facts-tasks-settled-reason',
+      frame: session(
+        agentFactsUpdate(
+          {
+            ...FACT_TASKS,
+            settled: [
+              {
+                taskId: 'shell-2',
+                type: 'local_bash',
+                status: 'stopped',
+                usage: { durationMs: 4500 },
+                reason: 'unfinished_at_resume',
+              },
+            ],
+          },
+          'message-uuid-4',
+          AT,
+        ),
+      ),
+    },
     // The conversation item stream: one item of each kind.
     { name: 'session_update.agent-item-turn', frame: session(agentItemUpdate('codex', ITEM_TURN, AT)) },
     {
@@ -846,6 +869,11 @@ const AUTHORED = {
     {
       name: 'session_update.agent-item-agent-text',
       frame: session(agentItemUpdate('codex', ITEM_AGENT_TEXT, AT)),
+    },
+    // Protocol 22: a reply that broke off before it was finished.
+    {
+      name: 'session_update.agent-item-agent-text-aborted',
+      frame: session(agentItemUpdate('claude', { ...ITEM_AGENT_TEXT, final: null, aborted: true }, AT)),
     },
     {
       name: 'session_update.agent-item-thinking',
@@ -1324,6 +1352,15 @@ const AUTHORED = {
             effort: 'none',
             systemPrompt: { type: 'preset', preset: 'runtime-default', append: 'Answer briefly.' },
           }),
+        }),
+      ),
+    },
+    // Protocol 22: how large the conversation may grow before the agent compacts it.
+    {
+      name: 'session_new.auto-compact-window',
+      frame: session(
+        sessionNew('/work/repo', {
+          request: sessionNewRequest({ model: 'model-id', autoCompactWindow: 1_000_000 }),
         }),
       ),
     },
@@ -2464,6 +2501,25 @@ const AUTHORED_WIRES: readonly AuthoredWire[] = [
     }),
     expect: refused('frame-malformed'),
   },
+  // The well-formed twin is `session_new.auto-compact-window`; only the size differs: a size is whole
+  // tokens, more than none. Which sizes the agent accepts is the host's to answer.
+  ...(
+    [
+      ['refused.session-new-auto-compact-window-zero', 0],
+      ['refused.session-new-auto-compact-window-fraction', 999_999.5],
+    ] as const
+  ).map(([name, autoCompactWindow]) => ({
+    name,
+    wire: sessionWire({
+      kind: 'session_new',
+      cwd: '/work/repo',
+      workspaceKey: null,
+      correlationId: null,
+      request: { ...sessionNewRequest({ model: 'model-id' }), autoCompactWindow },
+      gate: null,
+    }),
+    expect: refused('frame-malformed'),
+  })),
   // The well-formed twin is `repository_read.paged`; only the offset differs: an offset is whole bytes.
   {
     name: 'refused.repository-read-offset-fraction',
@@ -2528,6 +2584,44 @@ const AUTHORED_WIRES: readonly AuthoredWire[] = [
         update: 'agent_item',
         runtime: 'claude',
         item: { ...ITEM_AGENT_TEXT, parentId: 'x'.repeat(MAX_FACT_TEXT_LENGTH + 1) },
+        observedAt: AT,
+      },
+    }),
+    expect: refused('frame-malformed'),
+  },
+  // The well-formed twin is `session_update.agent-item-agent-text-aborted`; only the flag's type differs.
+  {
+    name: 'refused.agent-item-aborted-as-a-word',
+    wire: sessionWire({
+      kind: 'session_update',
+      body: {
+        update: 'agent_item',
+        runtime: 'claude',
+        item: { ...ITEM_AGENT_TEXT, final: null, aborted: 'yes' },
+        observedAt: AT,
+      },
+    }),
+    expect: refused('frame-malformed'),
+  },
+  // The well-formed twin is `session_update.agent-facts-tasks-settled-reason`; only the word's length differs.
+  {
+    name: 'refused.agent-facts-task-reason-past-bound',
+    wire: sessionWire({
+      kind: 'session_update',
+      body: {
+        update: 'agent_facts',
+        fact: {
+          ...FACT_TASKS,
+          settled: [
+            {
+              taskId: 'shell-2',
+              type: 'local_bash',
+              status: 'stopped',
+              reason: 'x'.repeat(MAX_FACT_WORD_LENGTH + 1),
+            },
+          ],
+        },
+        sourceId: 'message-uuid-4',
         observedAt: AT,
       },
     }),

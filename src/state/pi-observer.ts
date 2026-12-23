@@ -198,6 +198,7 @@ export function piRequestsFor(message: PiMessage, arm: PiArmState, view: PiArmVi
     case 'compaction_end': {
       if (!view.isOpen(PI_COMPACTION_ENTRY)) return NOTHING;
       const before = record(event['result'])['tokensBefore'];
+      const broke = typeof event['errorMessage'] === 'string' && event['errorMessage'] !== '';
       return {
         requests: [
           {
@@ -205,7 +206,7 @@ export function piRequestsFor(message: PiMessage, arm: PiArmState, view: PiArmVi
             entry: { op: 'close', entryId: PI_COMPACTION_ENTRY },
             cause: cause(
               'compaction_end',
-              `compaction ${event['aborted'] === true ? 'aborted' : 'finished'} (${word(event['reason']) ?? 'no reason'})`,
+              `compaction ${event['aborted'] === true ? 'aborted' : broke ? 'failed' : 'finished'} (${word(event['reason']) ?? 'no reason'})`,
             ),
           },
         ],
@@ -216,8 +217,7 @@ export function piRequestsFor(message: PiMessage, arm: PiArmState, view: PiArmVi
             typeof before === 'number' && Number.isFinite(before) && before >= 0 ? Math.floor(before) : null,
           // A compaction pi aborted, or that ends with an error, compacted nothing; one that ends with its
           // result did.
-          ...(event['aborted'] === true ||
-          (typeof event['errorMessage'] === 'string' && event['errorMessage'] !== '')
+          ...(event['aborted'] === true || broke
             ? { outcome: 'failed' as const }
             : typeof event['result'] === 'object' && event['result'] !== null
               ? { outcome: 'completed' as const }

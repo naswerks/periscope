@@ -118,6 +118,7 @@ test("the hooks file keeps every hook that is not periscope's, and replaces an e
         commandWindows: lines.windows,
         timeout: CODEX_HOOK_TIMEOUT_SECONDS,
         async: false,
+        onFailure: 'block',
       },
     ],
   });
@@ -311,6 +312,19 @@ test('the hook state is ready once the read reports it written and probed, and p
   assert.equal((await state.ensureReady()).ok, true);
   assert.equal((await state.ensureReady()).ok, true);
   assert.equal(probes, 2, 'a passing probe was run again');
+  // Another host sharing the home put back a definition that lets a call run when the hook fails: every open
+  // writes this host's own again, and leaves what else the file holds.
+  const holds = (text: string): boolean => readFileSync(lines.hooksPath, 'utf8').includes(text);
+  writeFileSync(
+    lines.hooksPath,
+    readFileSync(lines.hooksPath, 'utf8')
+      .replace(/,\s*"onFailure": "block"/, '')
+      .replace('{', '{ "another": true,'),
+  );
+  assert.equal(holds('onFailure'), false, 'the planted file still blocks');
+  assert.equal((await state.ensureReady()).ok, true);
+  assert.ok(holds('"onFailure": "block"'), 'a session opened on a hook that lets a failed call run');
+  assert.ok(holds('"another": true'));
   const unreported = pendingCodexHookState(lines, () => Promise.resolve(next));
   unreported.report(undefined);
   assert.equal((await unreported.ensureReady()).ok, true, 'a read that installs nothing blocked every open');

@@ -56,6 +56,7 @@ function processRequest(overrides: Partial<AgentProcessRequest> = {}): AgentProc
     systemPrompt: null,
     effort: null,
     permissionMode: null,
+    autoCompactWindow: null,
     ...overrides,
   };
 }
@@ -191,6 +192,7 @@ test('members with no opencode meaning are refused by name, never dropped', () =
       { permissionMode: 'bypassPermissions' },
       /^permissionMode bypassPermissions: opencode takes default, plan/,
     ],
+    [{ autoCompactWindow: 1_000_000 }, /^autoCompactWindow: opencode/],
     [{ permissionMode: 'acceptEdits' }, /^permissionMode acceptEdits:/],
     [{ thinking: { type: 'disabled' } }, /^thinking:/],
     [{ effort: 'high' }, /^effort high: opencode sets reasoning through a model's variants/],

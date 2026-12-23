@@ -501,9 +501,12 @@ export class SessionObserver {
 
     if (message.type === 'result') {
       const clean = message.subtype === 'success';
+      const startup = startupFailureOf(message);
       const why = clean
         ? `the turn completed in ${message.duration_ms}ms`
-        : `the turn ended ${message.subtype}${'terminal_reason' in message && message.terminal_reason !== undefined ? ` (${message.terminal_reason})` : ''}`;
+        : startup !== null
+          ? `the agent did not start: ${startup}`
+          : `the turn ended ${message.subtype}${'terminal_reason' in message && message.terminal_reason !== undefined ? ` (${message.terminal_reason})` : ''}`;
       return [
         {
           to: clean ? 'idle' : 'errored',
@@ -676,6 +679,14 @@ export class SessionObserver {
       case 'StopFailure':
         return [{ to: 'errored', cause: cause(`the turn ended abnormally: ${input.error}`) }];
 
+      case 'Interrupt':
+        return [
+          {
+            to: this.#machine.state === 'working' ? 'interrupted' : this.#machine.state,
+            cause: cause(`the turn was stopped by ${stoppedBy(input.source)} (${input.reason})`),
+          },
+        ];
+
       case 'SessionStart':
         return [{ to: this.#machine.state, cause: cause(`the session started (${input.source})`) }];
 
@@ -724,6 +735,8 @@ export class SessionObserver {
         ];
 
       case 'PreCompact':
+        // A subagent has a conversation of its own, and the hook names it: the session's is not compacted.
+        if (input.agent_id !== undefined) return [];
         return [
           {
             to: 'working',
@@ -733,6 +746,7 @@ export class SessionObserver {
         ];
 
       case 'PostCompact':
+        if (input.agent_id !== undefined) return [];
         return [
           {
             to: 'working',
@@ -928,6 +942,20 @@ function statusRequests(
       cause: cause(`the compaction failed${error}`),
     },
   ];
+}
+
+/** Who the `Interrupt` hook says stopped a turn, in words; a source this build does not know is named as it came. */
+function stoppedBy(source: string): string {
+  if (source === 'user') return 'a person or a client';
+  if (source === 'session') return 'another session';
+  if (source === 'system') return 'the system';
+  return source;
+}
+
+/** The reason a result gives for an agent that never started, in the agent's own word; null for any other result. */
+function startupFailureOf(message: SDKMessage): string | null {
+  const reason = (message as { startup_failure_reason?: unknown }).startup_failure_reason;
+  return typeof reason === 'string' && reason !== '' ? reason : null;
 }
 
 export type { EntryOp };

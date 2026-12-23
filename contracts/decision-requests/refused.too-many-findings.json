@@ -1,6 +1,6 @@
 {
   "name": "refused.too-many-findings",
-  "protocolVersion": 21,
+  "protocolVersion": 22,
   "request": {
     "toolName": "Bash",
     "toolKind": "shell",

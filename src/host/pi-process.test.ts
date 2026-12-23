@@ -51,6 +51,7 @@ function processRequest(overrides: Partial<AgentProcessRequest> = {}): AgentProc
     systemPrompt: null,
     effort: null,
     permissionMode: null,
+    autoCompactWindow: null,
     ...overrides,
   };
 }
@@ -721,6 +722,7 @@ test('the twenty request keys: each one pi cannot honour is refused by name, and
     [{ spawn: (() => undefined) as never }, /^spawn:/],
     [{ settingSources: ['project'] }, /^settingSources:/],
     [{ forwardSubagentText: true }, /^forwardSubagentText:/],
+    [{ autoCompactWindow: 1_000_000 }, /^autoCompactWindow: pi/],
     [{ permissionMode: 'default' }, /^permissionMode default: pi has no permission modes/],
     [{ effort: 'ultra' }, /^effort ultra:/],
     [{ systemPrompt: { type: 'preset', preset: 'claude_code' } as never }, /^systemPrompt:/],

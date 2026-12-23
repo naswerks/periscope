@@ -8,7 +8,7 @@
     "at": "2000-01-01T00:00:00.000Z",
     "payload": {
       "kind": "link_hello",
-      "protocolVersion": 21,
+      "protocolVersion": 22,
       "hostId": "host-1",
       "capabilities": [],
       "cursors": [],
@@ -85,12 +85,12 @@
       },
       "pendingRestart": [],
       "protocolRange": {
-        "min": 20,
-        "max": 21
+        "min": 21,
+        "max": 22
       }
     }
   },
   "name": "refused.encode.undeclared-setter-timing",
-  "protocolVersion": 21,
+  "protocolVersion": 22,
   "wire": null
 }

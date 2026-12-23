@@ -97,7 +97,7 @@ envelope of four keys:
   dispatch selects are `agentMessageRuntime`, `transitionControlTier`, `agentFactsBody`, `agentItemBody`
   and `agentFragmentBody`, and one per fact and item kind is `fact.<kind>` and `item.<kind>`.
   `decisionRequest` is the decision request a host posts to its decider, as far as the codec bounds it: its
-  `localFindings`, every other member left open. A schema names another by `$ref` to its bare name.
+  `localFindings`, `skillCommand` and `outsideSandbox`, every other member left open. A schema names another by `$ref` to its bare name.
 - `dispatch`: the table `checkBody` reads, one row per body `update`. The schema cannot say it, because a
   body is checked inside a refinement the render drops. Each row has:
   - `update`, the body's `update`;

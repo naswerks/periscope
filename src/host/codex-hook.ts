@@ -15,7 +15,7 @@
  */
 import { spawn as spawnChild } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { JsonObject } from '../control/frames.js';
@@ -164,6 +164,9 @@ export function codexHooksFile(existing: unknown, lines: CodexHookLines): JsonOb
         commandWindows: lines.windows,
         timeout: CODEX_HOOK_TIMEOUT_SECONDS,
         async: false,
+        // A hook that times out, cannot start or answers what Codex rejects blocks the call. Without it Codex
+        // goes on as if the hook had allowed one.
+        onFailure: 'block',
       },
     ],
   };
@@ -451,8 +454,8 @@ export interface CodexHookReport {
 export interface CodexHookState {
   readonly lines: CodexHookLines;
   /**
-   * Whether the hook can run for a session opening now: written at start, its shim's bytes as written,
-   * and its probe passed. The probe runs again while it has failed, so a passing retry is believed.
+   * Whether the hook can run for a session opening now: written at start, its shim and its place in the
+   * hooks file as this host writes them, and its probe passed. The probe runs again while it has failed, so a passing retry is believed.
    */
   ensureReady(): Promise<Result<void>>;
 }
@@ -477,14 +480,10 @@ export function pendingCodexHookState(
       const found = await reported;
       if (found === undefined) return ok(undefined);
       if (!found.installed.ok) return found.installed;
-      try {
-        ensureCodexHookShim(lines);
-      } catch (error) {
-        return refuse(
-          'codex-hook-not-active',
-          `the hook's shim ${lines.shimPath} could not be written: ${String(error)}`,
-        );
-      }
+      // Written again, the hooks file as well as the shim: Codex's listing does not say whether a hook blocks
+      // when it fails, so a definition another host put in this one's place could not be told from its own.
+      const written = installCodexHook(dirname(lines.hooksPath), lines);
+      if (!written.ok) return refuse(written.refusal.reason, written.refusal.detail);
       probed ??= found.probed;
       if (!probed.ok) probed = await probe();
       return probed;

@@ -36,7 +36,7 @@ import type { ControlTier, SessionTransition } from '../state/model.js';
  * Every bump re-approves `contracts/wire-vectors/` (`npm run contracts:update`) and regenerates
  * any consumer's readers.
  */
-export const PROTOCOL_VERSION = 21;
+export const PROTOCOL_VERSION = 22;
 
 /**
  * The oldest protocol version this build still speaks. A hello advertises the window
@@ -46,18 +46,19 @@ export const PROTOCOL_VERSION = 21;
  * with no range does not decode, so a version older than the first negotiated one cannot be inside
  * the window.
  *
- * Version 21 adds, every member optional: on each runtime entry of a hello, `rewritesInput` and
- * `setterTiming`, what the runtime's gate holds; and on the decision request, `localFindings`, every
- * boundary rule the host's own gate found in a shell call it asks about, each with the reading of the
- * command it fired under. A finding is what the host saw and changes nothing it does: the call is asked
- * about exactly as before, and the answer is the decider's. A version-20 controller is still spoken to:
- * what it sends decodes here unchanged, and what it receives decodes on its side, each new member
- * carried as an unknown key. The decision request is not negotiated, so a controller at any version is
- * sent `localFindings` and reads it as an unknown member. The narrowing of `session_new.request.env`
+ * Version 22 adds, every member optional: on `session_new.request`, `autoCompactWindow`, the size a
+ * Claude session's conversation may reach before the agent compacts it; on the decision request,
+ * `skillCommand`, the skill whose own shell command is asked about, and `outsideSandbox`, a call the
+ * runtime wants to run again without its sandbox; on a settled task, `reason`, why a resumed process
+ * closed it; and on an `agent_text` item, `aborted`, a reply that broke off. A transition's cause may name
+ * the `Interrupt` hook. A version-21 controller is still spoken to: what it sends decodes here unchanged,
+ * and what it receives decodes on its side, each new member carried as an unknown key. The decision
+ * request is not negotiated, so a controller at any version is sent its members and reads the ones it
+ * does not know as unknown. The narrowing of `session_new.request.env`
  * that version 14 made (a key a controller places in the spawn environment must be one this host's
  * operator declared, above the floor) holds at every version this host negotiates.
  */
-export const PROTOCOL_VERSION_MIN = 20;
+export const PROTOCOL_VERSION_MIN = 21;
 
 /**
  * The protocol each member arrived in, for every member newer than the window's floor, by the type that
@@ -66,9 +67,11 @@ export const PROTOCOL_VERSION_MIN = 20;
  * pin holds the marks to this table.
  */
 export const MEMBER_FIRST_PROTOCOL: Readonly<Record<string, number>> = {
-  'DecisionRequest.localFindings': 21,
-  'HostAgentEntry.rewritesInput': 21,
-  'HostAgentEntry.setterTiming': 21,
+  'AgentTextItem.aborted': 22,
+  'DecisionRequest.outsideSandbox': 22,
+  'DecisionRequest.skillCommand': 22,
+  'SessionNewRequest.autoCompactWindow': 22,
+  'SettledTaskEntry.reason': 22,
 };
 
 /** The versions a peer speaks, inclusive at both ends. */
@@ -527,6 +530,12 @@ export interface SettledTaskEntry extends TaskReport {
   readonly taskId: string;
   readonly type: string | null;
   readonly status: TaskSettlement;
+  /**
+   * Why a resumed process closed the task (protocol 22), in the runtime's own word: the process it ran in
+   * was replaced, or its transcript holds no end for it. Absent for a task that ended in the process that
+   * started it, and from a host one release behind. The task may have stopped earlier than it was closed.
+   */
+  readonly reason?: string | null;
 }
 
 /** The runtime's own resumable id for the session. A resume or a fork reports a new one. */
@@ -803,6 +812,12 @@ export interface AgentTextItem {
   readonly text: string;
   readonly final: boolean | null;
   readonly truncated: boolean;
+  /**
+   * True when the reply broke off before it was finished (protocol 22): the turn was interrupted, or its
+   * stream was lost, so the text may end in the middle of a word. Absent for a finished reply, and from a
+   * host one release behind. `truncated` says something else: that this host cut the text to its budget.
+   */
+  readonly aborted?: boolean;
 }
 
 /**
@@ -1177,7 +1192,19 @@ export interface SessionNewRequest {
    * `model-endpoint-mismatch` for a Claude model on an endpoint that is not Anthropic's own route.
    */
   readonly endpoint?: string | null;
+  /**
+   * How large the conversation may grow before the agent compacts it, in tokens (protocol 22): a whole
+   * number from `AUTO_COMPACT_WINDOW_RANGE.min` to its `max`. Null or absent leaves the agent's own
+   * default, which its settings files may set and which a release of the agent may move. Claude's alone:
+   * refused `request-key-unsupported` on any other runtime, and on an endpoint, whose own declaration
+   * states the window of the model behind it. It never enlarges a model's window. Stated, it is also the
+   * soonest the agent compacts by itself: compacting a conversation because it sits idle is turned off.
+   */
+  readonly autoCompactWindow?: number | null;
 }
+
+/** The sizes `SessionNewRequest.autoCompactWindow` takes: what the agent accepts for its own setting. */
+export const AUTO_COMPACT_WINDOW_RANGE = { min: 100_000, max: 1_000_000 } as const;
 
 /**
  * Build a `session_new`. The only supported way to put one on the wire.
@@ -1239,6 +1266,7 @@ export function sessionNewRequest(asked: Partial<SessionNewRequest> = {}): Sessi
     // omitted and reads as the host's default.
     ...(asked.runtime === undefined ? {} : { runtime: asked.runtime }),
     ...(asked.endpoint === undefined ? {} : { endpoint: asked.endpoint }),
+    ...(asked.autoCompactWindow === undefined ? {} : { autoCompactWindow: asked.autoCompactWindow }),
   };
 }
 
@@ -1271,6 +1299,7 @@ export const SESSION_NEW_REQUEST_KEYS = {
   permissionMode: true,
   runtime: true,
   endpoint: true,
+  autoCompactWindow: true,
 } as const satisfies Record<keyof SessionNewRequest, true>;
 
 /** The same, for the payload itself. Same argument, one level up. */

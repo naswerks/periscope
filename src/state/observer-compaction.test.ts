@@ -61,6 +61,20 @@ test('a compaction opened by the hook reports started with its trigger, after th
   assert.deepEqual(timeline, ['transition:PreCompact', 'report:started']);
 });
 
+test("regression: a subagent's compaction is its own: it reports nothing, and one of the session's still open stays open", () => {
+  const { observer, timeline, reports } = watched();
+  const within = (shape: HookInput): HookInput => hook({ ...shape, agent_id: 'agent-1' });
+  observer.observeHook(within(preCompact));
+  observer.observeHook(within(postCompact));
+  assert.deepEqual([reports, timeline], [[], []]);
+  observer.observeHook(preCompact);
+  observer.observeHook(within(postCompact));
+  assert.deepEqual(
+    reports.map((report) => report.status),
+    ['started'],
+  );
+});
+
 test('control: a second source opening the same compaction reports nothing; the first did', () => {
   const { observer, reports } = watched();
   observer.observeHook(preCompact);
@@ -221,6 +235,27 @@ test("each other runtime's end says how the compaction came out, where the runti
       `opencode, ${type}`,
     );
   }
+});
+
+// A reader that counts compactions from the record alone tells a failed one by this word.
+test('a pi compaction that ended with an error is worded failed on the record, and one that finished is not', () => {
+  const worded = (end: Record<string, unknown>): string | undefined => {
+    const machine = new SessionStateMachine({
+      where: WHERE,
+      clock: fixedClock(START_MS),
+      ticker: fixedTicker(START_MS),
+    });
+    const said: string[] = [];
+    machine.onTransition((transition) => said.push(transition.cause.detail));
+    const observer = new SessionObserver(machine);
+    const pi = (event: Record<string, unknown>): PiMessage => ({ kind: 'event', event: event as never });
+    observer.observePiMessage(pi({ type: 'compaction_start', reason: 'threshold' }));
+    observer.observePiMessage(pi({ type: 'compaction_end', reason: 'threshold', ...end }));
+    return said.at(-1);
+  };
+  assert.equal(worded({ errorMessage: 'too big' }), 'compaction failed (threshold)');
+  assert.equal(worded({ aborted: true }), 'compaction aborted (threshold)');
+  assert.equal(worded({ result: { tokensBefore: 10 } }), 'compaction finished (threshold)');
 });
 
 test('control: a null status that states no outcome closes the request and leaves an open compaction open', () => {
