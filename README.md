@@ -1,3 +1,5 @@
+![Periscope](.github/periscope.png)
+
 # Periscope
 
 [![npm](https://img.shields.io/npm/v/%40naswerks%2Fperiscope.svg)](https://www.npmjs.com/package/@naswerks/periscope)
