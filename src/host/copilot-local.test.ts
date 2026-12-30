@@ -24,7 +24,6 @@
  * Each skips, saying why, on a host with no runtime for its platform.
  */
 import test from 'node:test';
-import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -42,6 +41,16 @@ import {
 } from '../gate/tool-kind.js';
 import type { RefusalReason } from '../core/refusal.js';
 import { fakeMcpHttp } from '../test-support/fake-mcp-http.js';
+import {
+  describeProcesses,
+  endStillRunning,
+  parentIn,
+  processOf,
+  readTable,
+  stillRunning,
+  untilEnded,
+} from '../test-support/process-tree.js';
+import type { TableProcess } from '../test-support/process-tree.js';
 import { stubModel, stubRequestText } from '../test-support/stub-model-http.js';
 import { tempDir } from '../test-support/temp-dir.js';
 import type { AgentProcessRequest } from './agent-process.js';
@@ -104,18 +113,8 @@ async function removeScratch(dirs: Scratch): Promise<void> {
   );
 }
 
-/** Wait, a bounded while, until a process is gone. */
-async function untilGone(pid: number): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    try {
-      process.kill(pid, 0);
-    } catch {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-}
+/** How long a process is given to end once its session has closed. */
+const GONE_MS = 10_000;
 
 async function scratch(): Promise<Scratch> {
   const root = await tempDir('copilot-local');
@@ -969,16 +968,6 @@ test(
   },
 );
 
-/** Whether a process is still running. */
-function alive(target: number): boolean {
-  try {
-    process.kill(target, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Start the adapter on the real runtime, reading back its client and session as it makes them. */
 async function adapterOn(
   dirs: Scratch,
@@ -1192,7 +1181,8 @@ test(
       assert.ok(client !== null && session !== null);
       const runtime = copilotRuntimePid(client);
       assert.ok(runtime !== null, "the SDK's runtime process member moved; the close could not end the tree");
-      assert.equal(alive(runtime), true, 'control: the runtime reads as alive while the session is open');
+      const runtimeProcess = await processOf(runtime);
+      assert.ok(runtimeProcess !== null, 'control: the runtime is running while the session is open');
       assert.equal(
         onCopilotRuntimeStderr(client, () => undefined),
         true,
@@ -1208,13 +1198,20 @@ test(
             : `sleep 120 & echo $! > '${pidFile}'; wait`,
         'pin-in-tree',
       );
-      assert.equal(alive(command), true, 'control: the command reads as alive before the close');
+      const commandProcess = await processOf(command);
+      assert.ok(commandProcess !== null, 'control: the command is running before the close');
       run.proc.close();
       assert.equal(await run.ended, null);
-      await untilGone(runtime);
-      await untilGone(command);
-      assert.equal(alive(runtime), false, 'the runtime outlived the close');
-      assert.equal(alive(command), false, 'a command the shell still ran outlived the close');
+      assert.equal(
+        describeProcesses(await untilEnded([runtimeProcess], GONE_MS)),
+        '',
+        'the runtime outlived the close',
+      );
+      assert.equal(
+        describeProcesses(await untilEnded([commandProcess], GONE_MS)),
+        '',
+        'a command the shell still ran outlived the close',
+      );
       assert.deepEqual(readdirSync(join(dirs.base, 'sessions')), [], "the session's home was removed");
       assert.ok(
         existsSync(join(dirs.base, 'state', open.sessionId)),
@@ -1326,10 +1323,10 @@ test(
       },
       env,
     );
-    let started: number | null = null;
+    let started: TableProcess | null = null;
     try {
       run.proc.prompt('RUN-IN-BACKGROUND');
-      started = await pidWrittenTo(pidFile);
+      started = await processOf(await pidWrittenTo(pidFile));
       // The turn has given its answer and left the command running: what a close then meets.
       const answered = (): boolean =>
         run.messages.some(
@@ -1344,22 +1341,29 @@ test(
       const client = run.client();
       const runtime = client === null ? null : copilotRuntimePid(client);
       assert.ok(runtime !== null, 'the runtime process is not there to watch end');
-      assert.equal(alive(started), true, 'control: the command reads as alive before the close');
+      const runtimeProcess = await processOf(runtime);
+      assert.ok(runtimeProcess !== null, 'the runtime process is not there to watch end');
+      assert.ok(
+        started !== null && (await stillRunning([started])).length === 1,
+        'control: the command is running before the close',
+      );
       run.proc.close();
       assert.equal(await run.ended, null);
-      await untilGone(runtime);
-      await untilGone(started);
-      assert.equal(alive(runtime), false, 'the runtime outlived the close');
       assert.equal(
-        alive(started),
-        false,
+        describeProcesses(await untilEnded([runtimeProcess], GONE_MS)),
+        '',
+        'the runtime outlived the close',
+      );
+      assert.equal(
+        describeProcesses(await untilEnded([started], GONE_MS)),
+        '',
         'a command the turn left running in the background outlived the close',
       );
     } finally {
       run.proc.close();
-      if (started !== null && alive(started)) {
-        process.kill(started);
-        await untilGone(started);
+      if (started !== null) {
+        await endStillRunning([started]);
+        await untilEnded([started], GONE_MS).catch(() => []);
       }
       await stub.close();
       await removeScratch(dirs);
@@ -1376,14 +1380,14 @@ test(
   async () => {
     const dirs = await scratch();
     const run = await adapterOn(dirs);
-    let detached: number | null = null;
+    let detached: TableProcess | null = null;
     try {
       const session = run.session();
       assert.ok(session !== null);
       // Detached the way an agent detaches one: started by a shell that then exits, so its parent is gone
       // and no walk of the session's tree reaches it. The launching shell is its own short-lived process,
       // so whether the session's shell has exited by the close does not decide the result.
-      detached = await startedIn(
+      const detachedPid = await startedIn(
         session,
         dirs,
         (pidFile) => {
@@ -1392,42 +1396,42 @@ test(
         },
         'pin-detached',
       );
-      // The precondition the residual names: the command's own parent has exited before the close.
-      const parentOf = (pid: number): number | null => {
-        const read = execFileSync(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-Command',
-            `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").ParentProcessId`,
-          ],
-          { encoding: 'utf8', windowsHide: true },
-        ).trim();
-        return /^\d+$/.test(read) ? Number(read) : null;
-      };
-      const parent = parentOf(detached);
+      detached = await processOf(detachedPid);
+      assert.ok(detached !== null, 'control: the detached command is running');
+      // The precondition the residual names: the command's own parent has exited before the close. The
+      // process that started it is the holder of its parent's id that started no later than it did.
       const deadline = Date.now() + 60_000;
-      while (parent !== null && alive(parent) && Date.now() < deadline) {
+      let launcher = parentIn(detached, await readTable());
+      while (launcher !== null && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 100));
+        launcher = parentIn(detached, await readTable());
       }
-      assert.ok(parent === null || !alive(parent), "the detached command's launching shell did not exit");
+      assert.ok(
+        launcher === null,
+        `the detached command's launching shell did not exit: ${launcher === null ? '' : describeProcesses([launcher])}`,
+      );
       const client = run.client();
       const runtime = client === null ? null : copilotRuntimePid(client);
       assert.ok(runtime !== null, 'the runtime process is not there to watch end');
+      const runtimeProcess = await processOf(runtime);
+      assert.ok(runtimeProcess !== null, 'the runtime process is not there to watch end');
       run.proc.close();
       await run.ended;
       // The close has ended the runtime and its whole tree once the runtime itself is gone.
-      await untilGone(runtime);
-      assert.equal(alive(runtime), false, 'the runtime outlived the close, so the tree was not ended yet');
       assert.equal(
-        alive(detached),
-        true,
+        describeProcesses(await untilEnded([runtimeProcess], GONE_MS)),
+        '',
+        'the runtime outlived the close, so the tree was not ended yet',
+      );
+      assert.equal(
+        (await stillRunning([detached])).length,
+        1,
         'a detached command now ends with the session: the residual the docs name is gone',
       );
     } finally {
-      if (detached !== null && alive(detached)) {
-        process.kill(detached);
-        await untilGone(detached);
+      if (detached !== null) {
+        await endStillRunning([detached]);
+        await untilEnded([detached], GONE_MS).catch(() => []);
       }
       run.proc.close();
       await removeScratch(dirs);

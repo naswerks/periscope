@@ -6,6 +6,7 @@ import type { JsonObject } from '../control/frames.js';
 import type { Refusal } from '../core/refusal.js';
 import { drain, fakeChild, spawnerFor } from '../test-support/fake-child.js';
 import type { FakeChild } from '../test-support/fake-child.js';
+import { describeProcesses, treeOf, untilEnded } from '../test-support/process-tree.js';
 import type { StdioRpcOptions, StdioRpcPeer } from './stdio-rpc.js';
 import {
   classifyRpc,
@@ -333,15 +334,6 @@ function realPeer(behaviour: string, extra: Partial<StdioRpcOptions> = {}): Stdi
   return result.value;
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function until(check: () => boolean, ms = 5000): Promise<boolean> {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
@@ -482,8 +474,12 @@ test('closing a real child that ignores stdin kills its whole tree, its own chil
   });
   assert.ok(await until(() => pids !== null), 'the child never reported its pids');
   const { child, grandchild } = pids as unknown as { child: number; grandchild: number };
-  assert.ok(alive(child) && alive(grandchild), 'the tree was not running before close');
+  const tree = (await treeOf(child)).filter((each) => each.pid === child || each.pid === grandchild);
+  assert.equal(tree.length, 2, 'the child and its own child were not both running before close');
   await peer.close();
-  assert.ok(await until(() => !alive(child)), 'the child survived close');
-  assert.ok(await until(() => !alive(grandchild)), "the child's own child survived close");
+  assert.equal(
+    describeProcesses(await untilEnded(tree, 10_000)),
+    '',
+    'the child or its own child survived close',
+  );
 });

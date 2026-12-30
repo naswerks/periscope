@@ -33,6 +33,8 @@ import { localGate, PI_TOOL_FAMILIES } from '../gate/local.js';
 import { composeSpawnEnv } from '../sessions/spawn-env.js';
 import { fakeMcpHttp } from '../test-support/fake-mcp-http.js';
 import { LiveStream, closeAndWait, endListed, removeScratch } from '../test-support/live-session.js';
+import { parentIn, readTable } from '../test-support/process-tree.js';
+import type { TableProcess } from '../test-support/process-tree.js';
 import type { AgentProcessRequest } from './agent-process.js';
 import { credentialPaths, nodePathResolver } from './paths.js';
 import { piCommand, piExtensionPath } from './pi-binary.js';
@@ -429,38 +431,16 @@ test(
   },
 );
 
-/** Whether a process is running. One this process may not signal is running all the same. */
-function running(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
-/** The process that started the one a listing's line names, and whether it still runs; null when unread. */
-function startedBy(line: string): { pid: number; running: boolean } | null {
+/**
+ * The process that started the one a listing's line names, and whether it still runs: the holder of its
+ * parent's id that started no later than it did, so a later holder of that id is not taken for it. Null
+ * when the table holds no process the line names.
+ */
+function startedBy(line: string, table: readonly TableProcess[]): { pid: number; running: boolean } | null {
   const pid = Number(/^\s*(\d+)/.exec(line)?.[1]);
-  if (!Number.isInteger(pid) || pid <= 0) return null;
-  try {
-    const read =
-      process.platform === 'win32'
-        ? execFileSync(
-            'powershell.exe',
-            [
-              '-NoProfile',
-              '-Command',
-              `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").ParentProcessId`,
-            ],
-            { encoding: 'utf8' },
-          )
-        : execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' });
-    const parent = Number(read.trim());
-    return Number.isInteger(parent) && parent > 0 ? { pid: parent, running: running(parent) } : null;
-  } catch {
-    return null;
-  }
+  const named = table.find((row) => row.pid === pid);
+  if (named === undefined || named.ppid <= 0) return null;
+  return { pid: named.ppid, running: parentIn(named, table) !== null };
 }
 
 // What a close can end is what a walk of the process table by parent still finds. pi's shell tool returns
@@ -483,7 +463,9 @@ test(
       );
       await run.stream.until(() => settled(run.stream), 300_000);
       before.push(...survivors());
-      parents.push(...before.map(startedBy));
+      // A table that cannot be read names no process, and each one then reads as unread below.
+      const table = await readTable().catch((): readonly TableProcess[] => []);
+      parents.push(...before.map((line) => startedBy(line, table)));
       receipt('running before close', { survivors: before, startedBy: parents });
     } finally {
       await closeAndWait(run.process, run.stream, receipt);

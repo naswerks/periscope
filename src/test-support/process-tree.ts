@@ -130,6 +130,23 @@ export async function treeOf(root: number, read: ReadTable = readTable): Promise
   return tree;
 }
 
+/** The process `pid` names now, or null where the table holds none. */
+export async function processOf(pid: number, read: ReadTable = readTable): Promise<TableProcess | null> {
+  return (await read()).find((row) => row.pid === pid) ?? null;
+}
+
+/**
+ * The process in `table` that started `child`, or null once it has ended: the holder of the parent's id
+ * that started no later than `child` did. A later holder of that id started after it, and is nothing of
+ * its.
+ */
+export function parentIn(child: TableProcess, table: readonly TableProcess[]): TableProcess | null {
+  const held = table.find((row) => row.pid === child.ppid && row.pid !== child.pid);
+  if (held === undefined) return null;
+  if (held.started !== null && child.started !== null && held.started > child.started) return null;
+  return held;
+}
+
 /** Those of `processes` still running, read now. */
 export async function stillRunning(
   processes: readonly TableProcess[],
@@ -152,6 +169,23 @@ export async function untilEnded(
     const running = stillRunningIn(processes, await read());
     if (running.length === 0 || Date.now() >= deadline) return running;
     await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+/**
+ * End each of `processes` that is still the process it was. One that has ended, or whose id is another
+ * process's now, is left alone, and so is every one of them where the table cannot be read.
+ */
+export async function endStillRunning(
+  processes: readonly TableProcess[],
+  read: ReadTable = readTable,
+): Promise<void> {
+  for (const each of await stillRunning(processes, read).catch(() => [])) {
+    try {
+      process.kill(each.pid);
+    } catch {
+      // Ended between the read and the signal.
+    }
   }
 }
 

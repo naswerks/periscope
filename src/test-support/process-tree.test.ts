@@ -10,7 +10,10 @@ import { spawn } from 'node:child_process';
 import type { TableProcess } from './process-tree.js';
 import {
   describeProcesses,
+  endStillRunning,
+  parentIn,
   parseWindowsTable,
+  processOf,
   stillRunning,
   stillRunningIn,
   treeIn,
@@ -79,6 +82,32 @@ test('control: a process the table still holds with its start reads as running, 
   assert.deepEqual(stillRunningIn(treeIn(HOST, TABLE), []), []);
 });
 
+test("a process's parent is the holder of the parent's id that started no later than it; a later holder of that id is not its parent", () => {
+  const command = row(COMMAND, SHELL, 7_000, 'ping.exe');
+  assert.equal(parentIn(command, TABLE)?.pid, SHELL);
+  // The shell has ended and its id is another process's now, started after the command.
+  const later = [row(HOST, 1, 5_000), row(SHELL, ELSEWHERE, 9_000, 'stranger.exe'), command];
+  assert.equal(parentIn(command, later), null);
+  assert.equal(parentIn(command, [command]), null, 'no process holds the id');
+  // Control: where a start is not stated, the holder of the id is taken for the parent.
+  assert.equal(parentIn(row(COMMAND, SHELL, null), later)?.pid, SHELL);
+  assert.equal(parentIn(row(HOST, HOST, 5_000), TABLE), null, 'a process is never its own parent');
+});
+
+test('the process an id names is read from the table, and an id no process holds names none', async () => {
+  const read = (): Promise<readonly TableProcess[]> => Promise.resolve(TABLE);
+  assert.deepEqual(await processOf(SHELL, read), row(SHELL, HOST, 6_000, 'powershell.exe'));
+  assert.equal(await processOf(5_000_999, read), null);
+});
+
+test("ending what is still running signals nothing that has ended or whose id is another process's now, and nothing where the table cannot be read", async () => {
+  // Every id here is one no real process holds, so a signal sent to any of them would throw and be swallowed;
+  // what is asserted is that the calls resolve, whatever the table says.
+  await endStillRunning(treeIn(HOST, TABLE), () => Promise.resolve([]));
+  await endStillRunning(treeIn(HOST, TABLE), () => Promise.resolve(TABLE));
+  await endStillRunning(treeIn(HOST, TABLE), () => Promise.reject(new Error('no table')));
+});
+
 test("the Windows table's lines are read: a start left empty is none stated, a name is kept whole, and a line that is no row is left out", () => {
   // Starts as the table prints them, in ticks: the later of two is still the later once read as a number.
   const boot = '638700000000000000';
@@ -144,7 +173,8 @@ test('the real table holds a process this one started under it, reads it as runn
     const started = (await treeOf(process.pid)).filter((each) => each.pid === child.pid);
     assert.equal(started.length, 1, 'control: the process just started is under this one in the table');
     assert.deepEqual(pids(await stillRunning(started)), [child.pid]);
-    child.kill('SIGKILL');
+    assert.equal((await processOf(child.pid))?.ppid, process.pid);
+    await endStillRunning(started);
     assert.deepEqual(await untilEnded(started, 30_000), []);
   } finally {
     child.kill('SIGKILL');
