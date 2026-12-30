@@ -6,7 +6,7 @@ for no wire or API change, minor for a protocol bump (the previous version stays
 minor), an agent SDK pin bump or an additive API, major for a wire change outside the window or a
 removed export. The package version and the wire protocol version are separate numbers.
 
-## [Unreleased]
+## [1.14.2] - 2026-12-30
 
 - Changed: on Windows an opencode SDK install is listed unavailable unless its `cross-spawn` is 7.1.1 or
   later. `@opencode/util` 2.3.0, whose process spawner the SDK's core and server start processes through, pins 7.0.6, which on Windows can
