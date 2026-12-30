@@ -40,7 +40,7 @@ import type { LocalGate } from '../gate/local.js';
 import { OPENCODE_DENIED_TOOLS, OPENCODE_OTHER_TOOLS, OPENCODE_TOOL_KINDS } from '../gate/tool-kind.js';
 import { HOOK_TIMEOUT_EVENT } from '../state/model.js';
 import { fakeMcpHttp } from '../test-support/fake-mcp-http.js';
-import { describeProcesses, stillRunning, treeOf, untilEnded } from '../test-support/process-tree.js';
+import { describeProcesses, endStillRunning, treeOf, untilEnded } from '../test-support/process-tree.js';
 import type { TableProcess } from '../test-support/process-tree.js';
 import { stubModel, stubRequestText } from '../test-support/stub-model-http.js';
 import type { StubModel, StubModelReply, StubModelRequest } from '../test-support/stub-model-http.js';
@@ -474,20 +474,6 @@ async function closed(real: Real): Promise<Error | null> {
   const running = pid === null ? [] : await hostsStillRunning([pid]).catch(() => []);
   await Promise.allSettled(running.map((each) => killProcessTree(each)));
   return new Error(`the session did not end within a minute of its close (host process ${String(pid)})`);
-}
-
-/**
- * End each of `processes` that is still the process it was. One that has ended, or whose id is another
- * process's now, is left alone.
- */
-async function endStillRunning(processes: readonly TableProcess[]): Promise<void> {
-  for (const each of await stillRunning(processes).catch(() => [])) {
-    try {
-      process.kill(each.pid);
-    } catch {
-      // Ended between the read and the signal.
-    }
-  }
 }
 
 /** Every TCP port listened on and UDP port bound by one of `pids`, as `proto:port:pid`. */
