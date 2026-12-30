@@ -6,7 +6,7 @@ for no wire or API change, minor for a protocol bump (the previous version stays
 minor), an agent SDK pin bump or an additive API, major for a wire change outside the window or a
 removed export. The package version and the wire protocol version are separate numbers.
 
-## [Unreleased]
+## [1.14.1] - 2026-12-29
 
 - Fixed: on Windows, a close that could not read the process table ended nothing the runtime had started. A
   command a Copilot or an opencode session's shell was still running then outlived the session: the walk
