@@ -40,6 +40,8 @@ import type { LocalGate } from '../gate/local.js';
 import { OPENCODE_DENIED_TOOLS, OPENCODE_OTHER_TOOLS, OPENCODE_TOOL_KINDS } from '../gate/tool-kind.js';
 import { HOOK_TIMEOUT_EVENT } from '../state/model.js';
 import { fakeMcpHttp } from '../test-support/fake-mcp-http.js';
+import { describeProcesses, stillRunning, treeOf, untilEnded } from '../test-support/process-tree.js';
+import type { TableProcess } from '../test-support/process-tree.js';
 import { stubModel, stubRequestText } from '../test-support/stub-model-http.js';
 import type { StubModel, StubModelReply, StubModelRequest } from '../test-support/stub-model-http.js';
 import { tempDir } from '../test-support/temp-dir.js';
@@ -54,7 +56,7 @@ import type { OpencodeConnectOptions } from './opencode-relay.js';
 import { nodeCanRunOpencode, readOpencodeInstall } from './opencode-sdk.js';
 import type { OpencodeEvent } from './opencode-sdk.js';
 import type { OpencodeMessage } from './opencode-wire.js';
-import { descendantsOf, killProcessTree, readProcTable } from './stdio-rpc.js';
+import { killProcessTree } from './stdio-rpc.js';
 import { nodePathResolver } from './paths.js';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -243,8 +245,26 @@ function lastUser(request: StubModelRequest): string {
  */
 const leftovers = new Set<() => Promise<void>>();
 
+/** The id of every host process this file started. */
+const hosts = new Set<number>();
+
+/**
+ * Those of `ids` that still name a host process this file started. Each one runs directly under this
+ * process, so it is found there, started after it; an id that has since gone to another process is not.
+ */
+async function hostsStillRunning(ids: Iterable<number>): Promise<number[]> {
+  const started = new Set(ids);
+  return (await treeOf(process.pid))
+    .filter((each) => each.ppid === process.pid && started.has(each.pid))
+    .map((each) => each.pid);
+}
+
 after(async () => {
   await Promise.allSettled([...leftovers].map((end) => end()));
+  // Each session was asked to close above. A host process still there has its tree ended; where the table
+  // cannot be read, the close is what ends it.
+  const running = await hostsStillRunning(hosts).catch(() => []);
+  await Promise.allSettled(running.map((each) => killProcessTree(each)));
 });
 
 /** `promise`, or `fallback` once `ms` have passed. */
@@ -363,6 +383,7 @@ function start(dirs: Scratch, stub: StubModel, options: Open = {}): Real {
         connected.push(rewritten);
         const connection = await connectOpencodeHost(rewritten);
         if (connection.ok) pid = connection.value.pid;
+        if (pid !== null) hosts.add(pid);
         return connection;
       },
     },
@@ -370,10 +391,9 @@ function start(dirs: Scratch, stub: StubModel, options: Open = {}): Real {
     options.endpoint ?? 'stub',
     gate,
   );
-  // Whatever the test does, the file ends this session's process tree once its tests are done.
+  // Whatever the test does, the file closes this session once its tests are done.
   leftovers.add(async () => {
     proc.close();
-    if (pid !== null && alive(pid)) await killProcessTree(pid);
   });
   const messages: OpencodeMessage[] = [];
   const ended = (async (): Promise<Error | null> => {
@@ -451,43 +471,23 @@ async function closed(real: Real): Promise<Error | null> {
   const ended = await within<Error | null | 'running'>(real.ended, 60_000, 'running');
   if (ended !== 'running') return ended;
   const pid = real.hostPid();
-  if (pid !== null && alive(pid)) await killProcessTree(pid);
+  const running = pid === null ? [] : await hostsStillRunning([pid]).catch(() => []);
+  await Promise.allSettled(running.map((each) => killProcessTree(each)));
   return new Error(`the session did not end within a minute of its close (host process ${String(pid)})`);
 }
 
-/** Whether a process is still running. */
-function alive(target: number): boolean {
-  try {
-    process.kill(target, 0);
-    return true;
-  } catch {
-    return false;
+/**
+ * End each of `processes` that is still the process it was. One that has ended, or whose id is another
+ * process's now, is left alone.
+ */
+async function endStillRunning(processes: readonly TableProcess[]): Promise<void> {
+  for (const each of await stillRunning(processes).catch(() => [])) {
+    try {
+      process.kill(each.pid);
+    } catch {
+      // Ended between the read and the signal.
+    }
   }
-}
-
-/** `root` and every process under it. */
-async function treeOf(root: number): Promise<number[]> {
-  if (WINDOWS) {
-    const read = execFileSync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }',
-      ],
-      { encoding: 'utf8', windowsHide: true },
-    );
-    const table = read
-      .split(/\r?\n/)
-      .map((line) => line.trim().split(/\s+/).map(Number))
-      .filter((pair): pair is [number, number] => pair.length === 2 && pair.every(Number.isInteger))
-      .map(([pid, ppid]) => ({ pid, ppid }));
-    return [root, ...descendantsOf(root, table)];
-  }
-  const table = await readProcTable();
-  assert.ok(table !== null, 'no process table to read');
-  return [root, ...descendantsOf(root, table)];
 }
 
 /** Every TCP port listened on and UDP port bound by one of `pids`, as `proto:port:pid`. */
@@ -1401,8 +1401,11 @@ test(
       const host = real.hostPid();
       assert.ok(host !== null);
       const tree = await treeOf(host);
-      assert.ok(tree.length >= 1);
-      assert.deepEqual(listenersOf(tree), [], `the session's processes listen: ${tree.join(', ')}`);
+      assert.deepEqual(
+        listenersOf(tree.map((each) => each.pid)),
+        [],
+        `the session's processes listen: ${describeProcesses(tree)}`,
+      );
     } finally {
       await closed(real);
       await stub.close();
@@ -1428,7 +1431,7 @@ test(
       },
     });
     const real = start(dirs, stub);
-    let grandchild: number | null = null;
+    let grandchild: TableProcess | null = null;
     try {
       await opened(real);
       await ran(real, 'IN-BACKGROUND now');
@@ -1441,21 +1444,23 @@ test(
         }
       };
       await until(() => /^\d+$/.test(written()), "the shell's child to be started");
-      grandchild = Number(written());
-      assert.equal(alive(grandchild), true, "control: the shell's child reads as alive before the close");
+      const started = Number(written());
       const host = real.hostPid();
       assert.ok(host !== null);
+      const tree = await treeOf(host);
+      grandchild = tree.find((each) => each.pid === started) ?? null;
       assert.ok(
-        (await treeOf(host)).includes(grandchild),
-        "control: the shell's child is under the host process before the close",
+        grandchild !== null,
+        `control: the shell's child ${started} is not running under the host process before the close: ${describeProcesses(tree)}`,
       );
       assert.equal(await closed(real), null);
-      const deadline = Date.now() + 15_000;
-      while (alive(grandchild) && Date.now() < deadline)
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      assert.equal(alive(grandchild), false, 'a process the session started outlived the close');
+      assert.equal(
+        describeProcesses(await untilEnded([grandchild], 15_000)),
+        '',
+        'a process the session started outlived the close',
+      );
     } finally {
-      if (grandchild !== null && alive(grandchild)) process.kill(grandchild);
+      if (grandchild !== null) await endStillRunning([grandchild]);
       await closed(real);
       await stub.close();
       await removeScratch(dirs);
@@ -1478,33 +1483,29 @@ test(
       },
     });
     const real = start(dirs, stub);
-    let background: number | null = null;
+    let tree: TableProcess[] = [];
     try {
       await opened(real);
       await ran(real, 'IN-BACKGROUND now');
       const written = (): string => (existsSync(pidFile) ? readFileSync(pidFile, 'utf8').trim() : '');
       await until(() => /^\d+$/.test(written()), 'the background command to write its pid');
-      background = Number(written());
-      assert.equal(
-        alive(background),
-        true,
-        'control: the background command reads as alive before the close',
-      );
+      const background = Number(written());
       const host = real.hostPid();
       assert.ok(host !== null);
-      const tree = await treeOf(host);
+      tree = await treeOf(host);
       assert.ok(
-        tree.includes(background),
-        `the background command is not under the host process: ${tree.join(', ')}`,
+        tree.some((each) => each.pid === background),
+        `control: the background command ${background} is not running under the host process before the close: ${describeProcesses(tree)}`,
       );
       assert.equal(await closed(real), null);
-      const deadline = Date.now() + 15_000;
-      while (tree.some(alive) && Date.now() < deadline)
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      assert.deepEqual(tree.filter(alive), [], 'a process of the session outlived the close');
+      assert.equal(
+        describeProcesses(await untilEnded(tree, 15_000)),
+        '',
+        'a process of the session outlived the close',
+      );
       assert.deepEqual(readdirSync(join(dirs.base, 'sessions')), [], "the session's home was removed");
     } finally {
-      if (background !== null && alive(background)) process.kill(background);
+      await endStillRunning(tree);
       await closed(real);
       await stub.close();
       await removeScratch(dirs);
