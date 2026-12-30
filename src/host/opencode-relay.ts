@@ -17,7 +17,13 @@ import type { Refusal } from '../core/refusal.js';
 import type { Result } from '../core/result.js';
 import { ok, refuse } from '../core/result.js';
 import type { ChildExit, SpawnChild } from './stdio-rpc.js';
-import { RPC_METHOD_NOT_FOUND, describeExit, killDescendants, startStdioRpc } from './stdio-rpc.js';
+import {
+  RPC_METHOD_NOT_FOUND,
+  describeExit,
+  killDescendants,
+  killProcessTree,
+  startStdioRpc,
+} from './stdio-rpc.js';
 
 /** The program a session's host process runs: this package's own, beside this file. */
 export function opencodeHostScript(): string {
@@ -34,7 +40,8 @@ export interface OpencodeConnection {
   readonly exited: Promise<ChildExit>;
   /**
    * Ends the process: what it started is killed first, then its stdin ends, so it closes its server and
-   * exits; a process that does not exit in time has its tree killed.
+   * exits; a process that does not exit in time has its tree killed. Where what it started could not be
+   * found, its whole tree is killed at once instead.
    */
   close(): Promise<void>;
 }
@@ -87,8 +94,11 @@ export interface OpencodeConnectOptions {
   /** How the program is started; the default spawns it with no shell and no window. */
   readonly spawn?: SpawnChild;
   readonly killTree?: (pid: number) => Promise<void>;
-  /** How what the host process started is ended before it is asked to exit; the default walks its tree. */
-  readonly killDescendants?: (pid: number) => Promise<void>;
+  /**
+   * How what the host process started is ended before it is asked to exit, answering whether it could be
+   * found; the default walks its tree.
+   */
+  readonly killDescendants?: (pid: number) => Promise<boolean>;
   readonly closeGraceMs?: number;
 }
 
@@ -200,7 +210,10 @@ export const connectOpencodeHost: ConnectOpencode = async (options) => {
       // once its stdin ends, and a process it leaves behind is then under nothing a tree kill can find.
       const pid = peer.pid;
       if (pid !== null && !peer.ended) {
-        await (options.killDescendants ?? killDescendants)(pid).catch(() => undefined);
+        const walked = await (options.killDescendants ?? killDescendants)(pid).catch(() => false);
+        // The walk was not made, so nothing the process started was found. Asked to exit now, it would
+        // leave all of it running under nothing, so its whole tree goes while it still roots it.
+        if (!walked) await (options.killTree ?? killProcessTree)(pid).catch(() => undefined);
       }
       await peer.close();
     },
