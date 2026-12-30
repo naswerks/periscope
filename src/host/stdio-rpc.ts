@@ -483,16 +483,23 @@ export interface KillDescendantsSeams extends KillTreeSeams {
  * the table says it started no earlier than `pid` did: Windows keeps a dead parent's pid on its orphans, and
  * hands the number out again, so an older process naming `pid` as its parent is nothing of this one's.
  * Elsewhere every descendant and its group are signalled, as `killProcessTree` signals them.
+ *
+ * Answers whether the walk was made. On Windows a table that could not be read leaves nothing to walk,
+ * and a child that then exits by itself leaves what it started under nothing: the answer is false, and
+ * the caller ends the child's whole tree while the child still roots it. Elsewhere the close that follows
+ * signals the child's group whether or not the table was read, and the answer is true.
  */
-export async function killDescendants(pid: number, seams: KillDescendantsSeams = {}): Promise<void> {
+export async function killDescendants(pid: number, seams: KillDescendantsSeams = {}): Promise<boolean> {
   const platform = seams.platform ?? process.platform;
   let table: readonly ProcessEntry[] = [];
   try {
     table = await (seams.readTable ?? (platform === 'win32' ? readWindowsProcessTable : readProcessTable))();
   } catch {
-    // An unreadable table leaves nothing to walk; the close that follows still ends the child's own tree.
+    // An unreadable table leaves nothing to walk.
   }
   if (platform === 'win32') {
+    // The table lists every process on the system, so one with no row was not read.
+    if (table.length === 0) return false;
     const parent = table.find((entry) => entry.pid === pid);
     const children = table.filter(
       (entry) =>
@@ -502,7 +509,7 @@ export async function killDescendants(pid: number, seams: KillDescendantsSeams =
     );
     const kill = seams.killTree ?? ((target: number) => killProcessTree(target, { platform }));
     await Promise.all(children.map((child) => kill(child.pid).catch(() => undefined)));
-    return;
+    return true;
   }
   const signal = seams.signal ?? ((target: number) => process.kill(target, 'SIGKILL'));
   for (const descendant of descendantsOf(pid, table)) {
@@ -515,6 +522,7 @@ export async function killDescendants(pid: number, seams: KillDescendantsSeams =
       }
     }
   }
+  return true;
 }
 
 /** The default spawner: the program with an explicit argv, no shell and no window. */

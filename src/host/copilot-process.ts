@@ -140,8 +140,11 @@ export interface CopilotRuntimeConfig {
    */
   readonly policyHooks?: () => Promise<CopilotPolicyLook>;
   readonly killTree?: (pid: number) => Promise<void>;
-  /** How everything a running runtime started is ended, the runtime left running (`killDescendants`). */
-  readonly killDescendants?: (pid: number) => Promise<void>;
+  /**
+   * How everything a running runtime started is ended, the runtime left running, answering whether it
+   * could be found (`killDescendants`).
+   */
+  readonly killDescendants?: (pid: number) => Promise<boolean>;
   readonly closeGraceMs?: number;
   readonly openDeadlineMs?: number;
 }
@@ -701,9 +704,16 @@ export function startCopilotProcess(
       // shells, each without the command it is running: on Windows such a command is then the child of a
       // process that is gone, which no walk from the runtime finds, and elsewhere it is reparented.
       const running = client === null || exited !== null ? null : copilotRuntimePid(client);
-      if (running !== null)
-        await (runtime.killDescendants ?? killDescendants)(running).catch(() => undefined);
-      if (session !== null && exited === null) {
+      const walked =
+        running === null || (await (runtime.killDescendants ?? killDescendants)(running).catch(() => false));
+      if (!walked) {
+        // Nothing the runtime started was found. Ending the turn now would leave all of it under a shell
+        // that is gone, so the turn is left as it is and the runtime's whole tree goes below, turn and all.
+        turnEnded = false;
+        degrade(
+          'what the Copilot runtime had started could not be found, so its whole process tree was ended before its turn was',
+        );
+      } else if (session !== null && exited === null) {
         turnEnded = await within(
           Promise.all([session.abort(), session.rpc.cancelAllBackgroundAgents()]),
           grace,

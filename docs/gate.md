@@ -831,7 +831,10 @@ the one this host decides.
   (`cancelAllBackgroundAgents`), and only then disconnects the session, ends the runtime's process
   tree and stops the client. A call that arrives while the turn winds down is asked through the hook as
   any other and refused, since its decision is already ended. A turn that does not end within the
-  close's grace is never disconnected while it runs: its process tree is ended first. That the runtime
+  close's grace is never disconnected while it runs: its process tree is ended first. So is the tree of
+  a runtime whose processes could not be found (on Windows, a process table that could not be read):
+  its turn is not ended first, since that would leave what it started running, and the session says so
+  (`what the Copilot runtime had started could not be found`). That the runtime
   would run a disconnected turn's call was not measured: the order rests on the SDK's own account of
   its hook.
 
@@ -1031,7 +1034,9 @@ every request they raise.
     close ends its shells and not what they started, and the host process then exits by itself, after
     which nothing on Windows is under it for a tree kill to find. So the close ends everything under the
     host process first, while it is still there to root the walk, and only then asks it to exit. On
-    Windows that walk reads the process table through PowerShell, about a second at each close.
+    Windows that walk reads the process table through PowerShell, about a second at each close. Where
+    the table cannot be read there, nothing under the host process is found, so its whole tree is ended
+    at once, the host process with it, in place of asking it to exit.
 
 opencode is advertised at `intercepted-with-residual` (`CONTROL_TIERS`).
 

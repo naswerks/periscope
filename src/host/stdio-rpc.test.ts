@@ -377,11 +377,12 @@ test("what a child started is killed and the child is left running: every descen
     { pid: 900, ppid: 1 },
   ];
   const signalled: number[] = [];
-  await killDescendants(100, {
+  const walked = await killDescendants(100, {
     platform: 'linux',
     readTable: () => Promise.resolve(table),
     signal: (target) => signalled.push(target),
   });
+  assert.equal(walked, true);
   assert.deepEqual(signalled, [-200, 200, -400, 400, -300, 300]);
   assert.ok(!signalled.includes(100) && !signalled.includes(-100), 'the child itself was signalled');
 
@@ -421,13 +422,55 @@ test("on Windows a process that names the child as its parent but started before
     },
   });
   assert.deepEqual(killed.sort(), [200, 400]);
-  // A table that cannot be read walks nothing, and a kill that fails does not fail the walk.
-  await killDescendants(100, { platform: 'win32', readTable: () => Promise.reject(new Error('no table')) });
-  await killDescendants(100, {
-    platform: 'win32',
-    readTable: () => Promise.resolve([{ pid: 200, ppid: 100 }]),
-    killTree: () => Promise.reject(new Error('gone')),
-  });
+  // A kill that fails does not fail the walk.
+  assert.equal(
+    await killDescendants(100, {
+      platform: 'win32',
+      readTable: () => Promise.resolve([{ pid: 200, ppid: 100 }]),
+      killTree: () => Promise.reject(new Error('gone')),
+    }),
+    true,
+  );
+});
+
+test('on Windows a table that could not be read walks nothing and says so, where a table that was read says the walk was made', async () => {
+  const killed: number[] = [];
+  const killTree = (pid: number): Promise<void> => {
+    killed.push(pid);
+    return Promise.resolve();
+  };
+  assert.equal(
+    await killDescendants(100, {
+      platform: 'win32',
+      readTable: () => Promise.reject(new Error('no table')),
+      killTree,
+    }),
+    false,
+  );
+  // The read that fails answers with no rows, as the PowerShell read does.
+  assert.equal(
+    await killDescendants(100, { platform: 'win32', readTable: () => Promise.resolve([]), killTree }),
+    false,
+  );
+  assert.deepEqual(killed, [], 'nothing is killed by a walk that was not made');
+  // Control: a table that was read, holding nothing under the child, is a walk that was made.
+  assert.equal(
+    await killDescendants(100, {
+      platform: 'win32',
+      readTable: () => Promise.resolve([{ pid: 100, ppid: 1 }]),
+      killTree,
+    }),
+    true,
+  );
+  // Elsewhere the close signals the child's group whatever the table said, so the answer is true.
+  assert.equal(
+    await killDescendants(100, {
+      platform: 'linux',
+      readTable: () => Promise.reject(new Error('no table')),
+      signal: () => undefined,
+    }),
+    true,
+  );
 });
 
 test('closing a real child that ignores stdin kills its whole tree, its own child included', async () => {

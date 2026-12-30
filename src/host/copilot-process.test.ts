@@ -128,7 +128,7 @@ async function started(setup: Setup = {}): Promise<Started> {
       killDescendants: (pid) => {
         emptied.push(pid);
         record.lifecycle.push('killDescendants');
-        return Promise.resolve();
+        return Promise.resolve(true);
       },
       closeGraceMs: 200,
       ...setup.runtime,
@@ -624,6 +624,41 @@ test('close ends what the runtime started first, while the runtime and its shell
     steps.includes('killDescendants') && steps.indexOf('killDescendants') < steps.indexOf('abort'),
     `what the runtime started was not ended before the turn: ${steps.join(', ')}`,
   );
+  assert.deepEqual(run.degrades, []);
+  await rm(run.base, { recursive: true, force: true });
+});
+
+test("close ends the runtime's whole tree, and never its turn, when what the runtime started could not be found: a turn ended first would leave it running under a shell that is gone", async () => {
+  const run = await started({ runtime: { killDescendants: () => Promise.resolve(false) } });
+  await waitFor(() => opened(run), 'the open');
+  run.process.close();
+  assert.equal(await run.ended, null);
+  const steps = run.record.lifecycle;
+  assert.deepEqual(run.killed, [4242], "the runtime's whole tree, once");
+  assert.ok(
+    !steps.includes('abort') && !steps.includes('disconnect'),
+    `the turn was ended or the session disconnected with what it started still running: ${steps.join(', ')}`,
+  );
+  assert.ok(
+    steps.indexOf('killTree') < steps.indexOf('forceStop'),
+    `the client was stopped before the tree was ended: ${steps.join(', ')}`,
+  );
+  assert.ok(
+    run.degrades.some((detail) => /could not be found, so its whole process tree was ended/.test(detail)),
+    run.degrades.join(' | '),
+  );
+  await rm(run.base, { recursive: true, force: true });
+});
+
+test('control: a walk that throws is a walk that was not made, and the whole tree is ended the same way', async () => {
+  const run = await started({
+    runtime: { killDescendants: () => Promise.reject(new Error('the walk failed')) },
+  });
+  await waitFor(() => opened(run), 'the open');
+  run.process.close();
+  assert.equal(await run.ended, null);
+  assert.deepEqual(run.killed, [4242]);
+  assert.ok(!run.record.lifecycle.includes('abort'), run.record.lifecycle.join(', '));
   await rm(run.base, { recursive: true, force: true });
 });
 

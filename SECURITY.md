@@ -703,7 +703,9 @@ says so ([gate.md](docs/gate.md), the Copilot gate). What holds, and what does n
   its shell: a command a turn had started in the shell's background mode was then the child of a
   process that was gone, which no walk from the runtime finds, and it outlived the close. So the close
   first ends everything under the runtime, while the runtime and its shells are there to root the walk,
-  and only then ends the turn.
+  and only then ends the turn. Where what the runtime started cannot be found (on Windows, a process
+  table that could not be read), the turn is not ended first: the runtime's whole process tree is ended,
+  its turn with it, and the session says so.
 - **A command detached on purpose outlives the session, and so does what a crashed runtime left.**
   Closing a session ends its runtime and every command its shell still runs. A command the agent
   detaches from its shell (on Windows, `Start-Process`) is in no process tree of the session, and keeps
