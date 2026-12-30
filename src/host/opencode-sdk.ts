@@ -19,7 +19,7 @@
  * SDK's declared types by a pin (`opencode-sdk-shape.test.ts`, over the exact development dependency).
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Script } from 'node:vm';
 
@@ -39,6 +39,27 @@ export const OPENCODE_RELEASE_PACKAGES: readonly string[] = [
   '@opencode/server',
   '@opencode/client',
 ];
+
+/** The package of the SDK's release whose process spawner its core and server start processes through. */
+export const OPENCODE_SPAWNER_OWNER = '@opencode/util';
+
+/**
+ * The package that spawner is built on. Its releases before `OPENCODE_SPAWNER_FIRST_SOUND_VERSION` can, on
+ * Windows, run a command or pass an argument their caller did not write: when the program is a batch file,
+ * when it is no plain program name or path, and when an argument holds a backslash before a double quote.
+ * The pinned SDK's release asks for one of those releases by its exact version, so an install as npm
+ * resolves it holds that one, and no operator can take a later SDK while this host pins this one.
+ */
+export const OPENCODE_SPAWNER_PACKAGE = 'cross-spawn';
+
+/** The first release of the spawner's package without those faults. On Windows an install below it is refused. */
+export const OPENCODE_SPAWNER_FIRST_SOUND_VERSION = '7.1.1';
+
+/**
+ * The release an operator installs the SDK with, overriding the one its release asks for: the one the SDK's
+ * own later releases pin, and the one this package's development install runs the pinned SDK on.
+ */
+export const OPENCODE_SPAWNER_OVERRIDE_VERSION = '7.1.2';
 
 /** One permission rule: an action and a resource, each a wildcard, and what a call matching both meets. */
 export interface OpencodeRule {
@@ -253,12 +274,49 @@ function manifestPath(directory: string, name: string): string {
 }
 
 /**
- * Check the operator's install at `directory` against the pin: the SDK and the server, core and client of its
- * release are each installed at the pinned version, where the SDK resolves them. Refuses
- * `runtime-unavailable` with what was found and what is pinned. Reads files only: no process is started and
- * nothing is fetched.
+ * The manifest of the spawner's package as the spawner's owner resolves it under `directory`: in the owner's
+ * own `node_modules` first, then the SDK's when the owner sits under the SDK, then beside them, as Node
+ * looks a dependency up. Null when none of those holds it.
  */
-export function readOpencodeInstall(directory: string): Result<OpencodeInstall> {
+function spawnerManifest(directory: string): string | null {
+  const owner = dirname(manifestPath(directory, OPENCODE_SPAWNER_OWNER));
+  const root = join(directory, 'node_modules');
+  const sdk = join(root, ...OPENCODE_SDK_PACKAGE.split('/'));
+  const folders = [owner, ...(owner.startsWith(sdk) ? [sdk] : []), directory];
+  for (const folder of folders) {
+    const manifest = join(folder, 'node_modules', OPENCODE_SPAWNER_PACKAGE, 'package.json');
+    if (existsSync(manifest)) return manifest;
+  }
+  return null;
+}
+
+/** Whether `version` is a plain release, three numbers, at or after `least`. */
+function releaseAtLeast(version: string, least: string): boolean {
+  const numbers = (text: string): number[] | null => {
+    const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(text);
+    return match === null ? null : match.slice(1).map(Number);
+  };
+  const found = numbers(version);
+  const wanted = numbers(least);
+  if (found === null || wanted === null) return false;
+  for (const [index, want] of wanted.entries()) {
+    const have = found[index] ?? 0;
+    if (have !== want) return have > want;
+  }
+  return true;
+}
+
+/**
+ * Check the operator's install at `directory` against the pin: the SDK and the server, core and client of its
+ * release are each installed at the pinned version, where the SDK resolves them, and on Windows the package
+ * its process spawner is built on is at a release without the faults named at
+ * `OPENCODE_SPAWNER_PACKAGE`. Refuses `runtime-unavailable` with what was found and what is wanted. Reads
+ * files only: no process is started and nothing is fetched.
+ */
+export function readOpencodeInstall(
+  directory: string,
+  platform: NodeJS.Platform = process.platform,
+): Result<OpencodeInstall> {
   const pin = `this host is pinned to ${OPENCODE_SDK_PACKAGE} ${OPENCODE_SDK_PINNED_VERSION}`;
   if (!isAbsolute(directory)) {
     return refuse('runtime-unavailable', `the opencode SDK directory ${directory} is not an absolute path`);
@@ -271,6 +329,20 @@ export function readOpencodeInstall(directory: string): Result<OpencodeInstall> 
     if (version !== OPENCODE_SDK_PINNED_VERSION) {
       const found = typeof version === 'string' ? version : JSON.stringify(version);
       return refuse('runtime-unavailable', `${directory} holds ${name} ${found}; ${pin}`);
+    }
+  }
+  if (platform === 'win32') {
+    const manifest = spawnerManifest(directory);
+    const found = manifest === null ? null : versionOf(manifest);
+    if (typeof found !== 'string' || !releaseAtLeast(found, OPENCODE_SPAWNER_FIRST_SOUND_VERSION)) {
+      const held =
+        typeof found === 'string'
+          ? `${OPENCODE_SPAWNER_PACKAGE} ${found}`
+          : `no ${OPENCODE_SPAWNER_PACKAGE} this host can read`;
+      return refuse(
+        'runtime-unavailable',
+        `${directory} holds ${held} where ${OPENCODE_SPAWNER_OWNER} starts processes: on Windows a release before ${OPENCODE_SPAWNER_FIRST_SOUND_VERSION} can run a command its caller did not write. Install the SDK with "overrides": { "${OPENCODE_SPAWNER_PACKAGE}": "${OPENCODE_SPAWNER_OVERRIDE_VERSION}" } in ${join(directory, 'package.json')}; ${pin}`,
+      );
     }
   }
   const entry = join(directory, 'node_modules', ...OPENCODE_SDK_PACKAGE.split('/'), 'dist', 'index.js');

@@ -20,26 +20,55 @@ import { OPENCODE_MESSAGE_BINDING, readOpencodeRuntime } from './opencode-runtim
 import {
   OPENCODE_RELEASE_PACKAGES,
   OPENCODE_SDK_PINNED_VERSION,
+  OPENCODE_SPAWNER_FIRST_SOUND_VERSION,
+  OPENCODE_SPAWNER_OVERRIDE_VERSION,
+  OPENCODE_SPAWNER_OWNER,
+  OPENCODE_SPAWNER_PACKAGE,
   loadOpencodeSdk,
   nodeCanRunOpencode,
   readOpencodeInstall,
 } from './opencode-sdk.js';
 import type { OpencodeMessage } from './opencode-wire.js';
 
-/** An install laid out as npm lays it out: the SDK, and its release's packages beside it or under it. */
+/** Where the spawner's package sits in a laid install: beside everything, or under the package that owns the spawner. */
+interface SpawnerLayout {
+  /** The release beside the install's packages; null lays none there. */
+  readonly beside?: string | null;
+  /** The release under the spawner's owner, which the owner resolves first; absent lays none there. */
+  readonly underOwner?: string;
+}
+
+/**
+ * An install laid out as npm lays it out: the SDK, its release's packages beside it or under it, and the
+ * package its spawner is built on, at the release an operator overrides it to unless `spawner` says otherwise.
+ */
 function layInstall(
   directory: string,
   versions: Readonly<Record<string, string | null>> = {},
   nested: readonly string[] = [],
+  spawner: SpawnerLayout = {},
 ): void {
+  const lay = (place: string, name: string, version: string): void => {
+    mkdirSync(place, { recursive: true });
+    writeFileSync(join(place, 'package.json'), JSON.stringify({ name, version }));
+  };
+  const placeOf = (name: string): string =>
+    nested.includes(name)
+      ? join(directory, 'node_modules', '@opencode', 'sdk', 'node_modules', ...name.split('/'))
+      : join(directory, 'node_modules', ...name.split('/'));
   for (const name of OPENCODE_RELEASE_PACKAGES) {
     const version = Object.hasOwn(versions, name) ? versions[name] : OPENCODE_SDK_PINNED_VERSION;
     if (version === null || version === undefined) continue;
-    const place = nested.includes(name)
-      ? join(directory, 'node_modules', '@opencode', 'sdk', 'node_modules', ...name.split('/'))
-      : join(directory, 'node_modules', ...name.split('/'));
-    mkdirSync(place, { recursive: true });
-    writeFileSync(join(place, 'package.json'), JSON.stringify({ name, version }));
+    lay(placeOf(name), name, version);
+  }
+  const owner = placeOf(OPENCODE_SPAWNER_OWNER);
+  lay(owner, OPENCODE_SPAWNER_OWNER, OPENCODE_SDK_PINNED_VERSION);
+  const beside = spawner.beside === undefined ? OPENCODE_SPAWNER_OVERRIDE_VERSION : spawner.beside;
+  if (beside !== null) {
+    lay(join(directory, 'node_modules', OPENCODE_SPAWNER_PACKAGE), OPENCODE_SPAWNER_PACKAGE, beside);
+  }
+  if (spawner.underOwner !== undefined) {
+    lay(join(owner, 'node_modules', OPENCODE_SPAWNER_PACKAGE), OPENCODE_SPAWNER_PACKAGE, spawner.underOwner);
   }
   const dist = join(directory, 'node_modules', '@opencode', 'sdk', 'dist');
   mkdirSync(dist, { recursive: true });
@@ -50,6 +79,11 @@ test("an install at the pin is read, its release's packages where the SDK resolv
   const dir = await tempDir('opencode-install');
   try {
     layInstall(dir, {}, ['@opencode/core']);
+    // On every platform: the laid install holds the spawner's package at the overridden release.
+    for (const platform of ['win32', 'linux'] as const) {
+      const on = readOpencodeInstall(dir, platform);
+      assert.ok(on.ok, on.ok ? '' : on.refusal.detail);
+    }
     const read = readOpencodeInstall(dir);
     assert.ok(read.ok, read.ok ? '' : read.refusal.detail);
     assert.equal(read.value.sdkVersion, OPENCODE_SDK_PINNED_VERSION);
@@ -90,6 +124,79 @@ test('an install off the pin, incomplete or absent is refused runtime-unavailabl
     assert.match(read.refusal.detail, /no @opencode\/sdk is installed/);
   } finally {
     await rm(empty, { recursive: true, force: true });
+  }
+});
+
+test('on Windows an install whose process spawner is built on a release that can run what its caller did not write is refused, naming what it holds and the override; the same install is read elsewhere', async () => {
+  const first = OPENCODE_SPAWNER_FIRST_SOUND_VERSION;
+  const cases: [string, SpawnerLayout, boolean][] = [
+    [
+      'the release the pinned SDK asks for, as npm resolves it under the owner',
+      { beside: null, underOwner: '7.0.6' },
+      false,
+    ],
+    ['the same beside the install', { beside: '7.0.6' }, false],
+    ['the last release before the first sound one', { beside: '7.1.0' }, false],
+    ['the first sound release', { beside: first }, true],
+    ['the overridden release', { beside: OPENCODE_SPAWNER_OVERRIDE_VERSION }, true],
+    ['a later major', { beside: '8.0.0' }, true],
+    // The owner resolves its own copy before the one beside it, so a sound one beside it changes nothing.
+    [
+      'an older copy under the owner and a sound one beside it',
+      { beside: first, underOwner: '7.0.6' },
+      false,
+    ],
+    ['a sound copy under the owner and an older one beside it', { beside: '7.0.6', underOwner: first }, true],
+    ['a version that is no plain release', { beside: '7.1.1-beta.0' }, false],
+    ['none at all', { beside: null }, false],
+  ];
+  for (const nested of [[], [OPENCODE_SPAWNER_OWNER]]) {
+    for (const [what, spawner, sound] of cases) {
+      const dir = await tempDir('opencode-install-spawner');
+      try {
+        layInstall(dir, {}, nested, spawner);
+        const onWindows = readOpencodeInstall(dir, 'win32');
+        assert.equal(
+          onWindows.ok,
+          sound,
+          `${what}, the owner ${nested.length === 0 ? 'beside' : 'under'} the SDK`,
+        );
+        if (!onWindows.ok) {
+          assert.equal(onWindows.refusal.reason, 'runtime-unavailable');
+          assert.match(onWindows.refusal.detail, /where @opencode\/util starts processes/);
+          assert.match(
+            onWindows.refusal.detail,
+            new RegExp(
+              `"overrides": \\{ "cross-spawn": "${OPENCODE_SPAWNER_OVERRIDE_VERSION.replaceAll('.', '\\.')}" \\}`,
+            ),
+          );
+          assert.ok(onWindows.refusal.detail.length <= 512, 'the reason fits where a host states it');
+        }
+        // Control: the faults are Windows's, so the same install is read on another platform.
+        const elsewhere = readOpencodeInstall(dir, 'linux');
+        assert.ok(elsewhere.ok, elsewhere.ok ? '' : elsewhere.refusal.detail);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  }
+});
+
+test('an older copy of the spawner under the SDK itself is the one an owner under the SDK resolves', async () => {
+  const dir = await tempDir('opencode-install-spawner-sdk');
+  try {
+    layInstall(dir, {}, [OPENCODE_SPAWNER_OWNER]);
+    const under = join(dir, 'node_modules', '@opencode', 'sdk', 'node_modules', OPENCODE_SPAWNER_PACKAGE);
+    mkdirSync(under, { recursive: true });
+    writeFileSync(
+      join(under, 'package.json'),
+      JSON.stringify({ name: OPENCODE_SPAWNER_PACKAGE, version: '7.0.6' }),
+    );
+    const read = readOpencodeInstall(dir, 'win32');
+    assert.ok(!read.ok);
+    assert.match(read.refusal.detail, /holds cross-spawn 7\.0\.6/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
 

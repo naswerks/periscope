@@ -6,6 +6,16 @@ for no wire or API change, minor for a protocol bump (the previous version stays
 minor), an agent SDK pin bump or an additive API, major for a wire change outside the window or a
 removed export. The package version and the wire protocol version are separate numbers.
 
+## [Unreleased]
+
+- Changed: on Windows an opencode SDK install is listed unavailable unless its `cross-spawn` is 7.1.1 or
+  later. `@opencode/util` 2.3.0, whose process spawner the SDK's core and server start processes through, pins 7.0.6, which on Windows can
+  run a command or pass an argument its caller did not write. This host pins the SDK, so an operator could
+  not take a release that carries the fix. Install the SDK with `cross-spawn` overridden, as
+  `docs/configuration.md` § opencode now says: in the SDK's directory, `npm pkg set
+overrides.cross-spawn=7.1.2`, then `npm install`. An install made before this release gains it the
+  same way. Elsewhere than Windows nothing changes.
+
 ## [1.14.1] - 2026-12-29
 
 - Fixed: on Windows, a close that could not read the process table ended nothing the runtime had started. A

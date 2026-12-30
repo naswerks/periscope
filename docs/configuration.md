@@ -730,13 +730,32 @@ using`), which Node 22 cannot parse, so on Node 22 the SDK cannot load at all. T
   itself, never a version string, and on a Node that fails the test lists opencode unavailable, naming the
   Node and why; everything else this package does still runs on Node 22.
 - **The SDK is the operator's install, at the pinned version.** This release runs `@opencode/sdk` 2.3.0
-  (`OPENCODE_SDK_PINNED_VERSION`). periscope never installs it and never depends on it. Install it into a
-  directory of the runner's own (`npm install --prefix <directory> @opencode/sdk@2.3.0`) and point
-  `PERISCOPE_OPENCODE_SDK` at that directory. At start the host reads the install's files, starting
-  nothing: an install that is absent, of another version, or whose release's server, core or client is of
-  another version is listed unavailable with what it found and what is pinned; the host still starts, and
-  a session naming `opencode` is refused `runtime-unavailable` with that reason. The hello lists no
-  models: an opencode session reaches a model only through an endpoint.
+  (`OPENCODE_SDK_PINNED_VERSION`). periscope never installs it and never depends on it. Install it into an
+  empty directory of the runner's own, with `cross-spawn` overridden (the next point says why), and point
+  `PERISCOPE_OPENCODE_SDK` at that directory:
+
+  ```sh
+  cd <directory>
+  npm init -y
+  npm pkg set overrides.cross-spawn=7.1.2
+  npm install @opencode/sdk@2.3.0 --save-exact
+  ```
+
+  At start the host reads the install's files, starting nothing: an install that is absent, of another
+  version, or whose release's server, core or client is of another version is listed unavailable with what
+  it found and what is pinned; the host still starts, and a session naming `opencode` is refused
+  `runtime-unavailable` with that reason. The hello lists no models: an opencode session reaches a model
+  only through an endpoint.
+
+- **On Windows the install's `cross-spawn` is 7.1.1 or later.** `@opencode/util` 2.3.0, whose process
+  spawner the SDK's core and server start processes through, asks for `cross-spawn` 7.0.6 by its exact
+  version. On Windows that release
+  can run a command or pass an argument its caller did not write: when the program is a batch file, when it
+  is no plain program name or path, and when an argument holds a backslash before a double quote. The
+  override above puts 7.1.2 in its place, the release the SDK's own later releases pin. On Windows the host
+  reads the version where `@opencode/util` resolves it and lists opencode unavailable below 7.1.1, naming
+  what it found and the override. An install made without the override gains it with the third line above
+  and `npm install`. Elsewhere than Windows those faults do not arise, and the install is read as it is.
 - **One host process per session, with no listener.** The SDK hosts opencode's whole server in the process
   that loads it, so each session's server runs in a process of its own: this package's
   `dist/host/opencode-host.js`, started with this host's own Node, with no shell and no window, and spoken

@@ -114,6 +114,7 @@
   "overrides": {
     "@opencode/core": {
       "@anthropic-ai/claude-agent-sdk": "$@anthropic-ai/claude-agent-sdk"
-    }
+    },
+    "cross-spawn": "7.1.2"
   }
 }
