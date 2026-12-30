@@ -155,17 +155,17 @@ weekly. Both operating systems are load-bearing: Windows is where `USERPROFILE`,
 env matching and path handling are observable, and Linux is the only place POSIX file modes mean
 anything. The figure for a release is in [`CHANGELOG.md`](CHANGELOG.md).
 
-|                                  |                                                                              |
-| -------------------------------- | ---------------------------------------------------------------------------- |
-| `@anthropic-ai/claude-agent-sdk` | **0.3.357**, pinned exactly, no caret                                        |
-| Claude Code CLI                  | **2.1.357** (bundled with that SDK)                                          |
-| Codex app-server                 | **0.180.0**, pinned, when configured                                         |
-| Qwen Code CLI                    | **0.27.3**, pinned, when configured                                          |
-| pi CLI                           | **1.5.2**, pinned, when configured                                           |
-| `@github/copilot-sdk`            | **1.0.34**, the operator's install, pinned, when configured                  |
-| Copilot runtime                  | **1.0.112** (pinned by that SDK)                                             |
-| `@opencode/sdk`                  | **2.3.0**, the operator's install, pinned, when configured; Node 24 or later |
-| Node                             | 22 or later; CI proves 22 and 24                                             |
+|                                  |                                                                                                                            |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `@anthropic-ai/claude-agent-sdk` | **0.3.357**, pinned exactly, no caret                                                                                      |
+| Claude Code CLI                  | **2.1.357** (bundled with that SDK)                                                                                        |
+| Codex app-server                 | **0.180.0**, pinned, when configured                                                                                       |
+| Qwen Code CLI                    | **0.27.3**, pinned, when configured                                                                                        |
+| pi CLI                           | **1.5.2**, pinned, when configured                                                                                         |
+| `@github/copilot-sdk`            | **1.0.34**, the operator's install, pinned, when configured                                                                |
+| Copilot runtime                  | **1.0.112** (pinned by that SDK)                                                                                           |
+| `@opencode/sdk`                  | **2.3.0**, the operator's install, pinned, when configured; Node 24 or later; on Windows with `cross-spawn` 7.1.1 or later |
+| Node                             | 22 or later; CI proves 22 and 24                                                                                           |
 
 The SDK is pre-1.0, so the SHA-256 of its installed type definitions is kept in
 `contracts/sdk.sha256` and CI fails on any drift; a bump cannot land without someone reading what

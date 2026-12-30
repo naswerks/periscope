@@ -13,7 +13,7 @@
  *
  * Run it from a plain terminal, not from inside an agent session, which would lend it that session's tools:
  *
- *   npm install --prefix <sdk directory> @opencode/sdk@2.3.0
+ *   cd <sdk directory> && npm init -y && npm pkg set overrides.cross-spawn=7.1.2 && npm install @opencode/sdk@2.3.0 --save-exact
  *   npm run build
  *   PERISCOPE_LIVE=1 PERISCOPE_OPENCODE_SDK=<sdk directory> PERISCOPE_OPENCODE_BASE_URL=<base url> PERISCOPE_OPENCODE_KEY_FILE=<key file> PERISCOPE_OPENCODE_MODEL=<model> node --test dist/host/opencode.live.test.js
  */

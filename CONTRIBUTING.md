@@ -239,7 +239,7 @@ events of a run, whether the skill handed over was loaded. Run it on Node 24 or 
 moves the opencode SDK; the variables it needs are in its header:
 
 ```sh
-npm install --prefix <sdk directory> @opencode/sdk@2.3.0
+cd <sdk directory> && npm init -y && npm pkg set overrides.cross-spawn=7.1.2 && npm install @opencode/sdk@2.3.0 --save-exact
 npm run build && PERISCOPE_LIVE=1 PERISCOPE_OPENCODE_SDK=<sdk directory> PERISCOPE_OPENCODE_BASE_URL=<base url> PERISCOPE_OPENCODE_KEY_FILE=<key file> PERISCOPE_OPENCODE_MODEL=<model> node --test dist/host/opencode.live.test.js
 ```
 
@@ -393,7 +393,10 @@ time --json`, `npm view @opencode/sdk@<version> deprecated`), and check that it 
    SDK's declarations; fix it first.
 3. Move the development dependency (`npm install --save-dev --save-exact @opencode/sdk@<version>`) and the
    constant, then run the derive script again and read the contract's diff: every event the release added,
-   renamed or dropped. That list is the work.
+   renamed or dropped. That list is the work. Read what the release's `@opencode/util` asks of
+   `cross-spawn` too: once it asks for 7.1.1 or later itself, the `cross-spawn` entry under `overrides`
+   in `package.json`, the check in `readOpencodeInstall` and the override in the install lines of
+   `docs/configuration.md` all go.
 4. `npm run build`, then `src/pins/opencode-sdk-shape.test.ts`, which compiles the seam's structural types
    against the SDK's own in a program of its own: a member renamed, a parameter narrowed or an export
    dropped fails there, by entry, and so does a type of the SDK's that stopped resolving. Fix the seam, never

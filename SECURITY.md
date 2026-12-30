@@ -741,6 +741,15 @@ hello says so ([gate.md](docs/gate.md), the opencode gate). What holds, and what
   at run time names nothing the host can read, and is your controller's to refuse (below), so what
   keeps a session from replacing the server the next one runs is the two together, not the protected
   set alone.
+- **On Windows the SDK's process spawner is held to a release without its command injections.** The
+  pinned SDK's release asks for `cross-spawn` 7.0.6 by its exact version. On Windows that release can run
+  a command or pass an argument its caller did not write: a batch file as the program, a command that is
+  no plain program name or path, a backslash before a double quote in an argument. You install the SDK
+  with `cross-spawn` overridden to 7.1.2 ([configuration](docs/configuration.md#opencode)), and on Windows
+  the host reads the version the spawner resolves and lists opencode unavailable below 7.1.1. This
+  package's own tests run the pinned SDK on 7.1.2. Which of the server's processes the older release
+  could have been turned on was not traced: the host turns the formatters and the language servers off,
+  and the rest is closed by the version, not by a reading of each caller.
 - **No port.** The SDK hosts opencode's server in the process that loads it, so each session's server runs
   in a host process this package starts, spoken to over its stdio alone; it opens no listener. opencode's
   process daemon, which runs the shell's commands, accepts its owner over a Unix socket or a named pipe
@@ -948,17 +957,17 @@ stops being true.
 
 ## Versions this was tested against
 
-|                                  |                                                                                    |
-| -------------------------------- | ---------------------------------------------------------------------------------- |
-| `@anthropic-ai/claude-agent-sdk` | **0.3.357**, pinned exactly, no caret                                              |
-| Bundled Claude Code CLI          | **2.1.357**                                                                        |
-| Node                             | 22 or later, and CI runs 22 and 24 on both Linux and Windows                       |
-| Codex app-server                 | **0.180.0**, pinned; any other version is listed unavailable                       |
-| Qwen Code CLI                    | **0.27.3**, pinned; any other version is listed unavailable                        |
-| pi                               | **1.5.2**, pinned; any other version is listed unavailable                         |
-| `@github/copilot-sdk`            | **1.0.34**, your install, pinned; any other is listed unavailable                  |
-| Copilot runtime                  | **1.0.112**, the one that SDK pins                                                 |
-| `@opencode/sdk`                  | **2.3.0**, your install, pinned; any other is listed unavailable; Node 24 or later |
+|                                  |                                                                                                                                  |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `@anthropic-ai/claude-agent-sdk` | **0.3.357**, pinned exactly, no caret                                                                                            |
+| Bundled Claude Code CLI          | **2.1.357**                                                                                                                      |
+| Node                             | 22 or later, and CI runs 22 and 24 on both Linux and Windows                                                                     |
+| Codex app-server                 | **0.180.0**, pinned; any other version is listed unavailable                                                                     |
+| Qwen Code CLI                    | **0.27.3**, pinned; any other version is listed unavailable                                                                      |
+| pi                               | **1.5.2**, pinned; any other version is listed unavailable                                                                       |
+| `@github/copilot-sdk`            | **1.0.34**, your install, pinned; any other is listed unavailable                                                                |
+| Copilot runtime                  | **1.0.112**, the one that SDK pins                                                                                               |
+| `@opencode/sdk`                  | **2.3.0**, your install, pinned; any other is listed unavailable; Node 24 or later; on Windows with `cross-spawn` 7.1.1 or later |
 
 The SDK is pre-1.0 and its surface moves without semver protection, so a SHA-256 of the installed
 type definitions is kept in `contracts/sdk.sha256` and a CI job fails on any drift between the installed
